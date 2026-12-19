@@ -23,8 +23,9 @@
 | Does training on individual swings improve batter what-if? | Swing-level whiff AUC jumped **0.780 → 0.868**, yet out-of-sample what-if correlation dropped (**−0.14** vs. baseline) because per-swing metrics partially encode outcome/timing. **Kept existing model** (Case 9) |
 | Do MLB pitchers play close to minimax equilibrium? | League-wide play is near equilibrium. **0-2 offspeed** is the only cell outperforming fastballs across both seasons (**−0.74 to −1.07 runs/100 pitches**) |
 | Do deep-learning player embeddings add value? | Whiff AUC **0.787 → 0.792** (and **0.797** ensembled with LightGBM) → adopted for swing/whiff probabilities and player similarity map; no gain in run-value location ranking backtests → kept LightGBM for ranking |
+| Do these findings hold blindly in 2026? | Blind check on 711k 2026 pitches uncovered an **ABS −13% `sz_top`/`sz_bot` schema shift**. After unit alignment: Hierarchical Bayes whiff **AUC 0.7968** · 90% cov **87%** / swing **89%** (locked `2024 δ²`); Batter F **r = 0.39 / 0.44** (Power actual **+5.56** vs. F **+5.53**); 2024 location gradient holds (**−2.46 vs. +2.18**) while H2H narrows (**−1.10**, showing need for annual retraining) (Case 10) |
 
-Full diagnostic write-ups—what failed, how it was caught, and what changed—are documented in [Case Studies (9 Deep Dives)](docs/CASE_STUDY_EN.md).
+Full diagnostic write-ups—what failed, how it was caught, and what changed—are documented in [Case Studies (10 Deep Dives)](docs/CASE_STUDY_EN.md).
 
 ## System Architecture
 

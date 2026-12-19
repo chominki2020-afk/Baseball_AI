@@ -301,9 +301,33 @@ Removing the random effect (`G0`) behaved nearly identically (0.30 / 0.47 / 0.25
 
 **Takeaway.** Whenever accuracy jumps suspiciously high, suspect target leakage in the inputs first. Whenever selecting among multiple candidates, verify the winner on an untouched group. Full log: `results/swing_hier_2025.txt`.
 
+---
+
+## Case 10. 2026 Blind Holdout — Catching an ABS Strike-Zone Schema Shift and Replicating 3 Core Findings
+
+**Question.** Did our 2025 findings hold only for one season, or do they generalize untouched into a third season? Without retuning any model, rule, or `δ²` variance parameter, we evaluated three core pillars blindly on the **2026 MLB regular season (`711,835` valid pitches; `318,501` full-season bat-tracking swings)** via `validate_2026.py`.
+
+**Unexpected catch — MLB's 2026 ABS Challenge changed Statcast's `sz_top`/`sz_bot` definition.** League whiff (`23.16% → 23.14% → 22.91%`) and swing (`48.01% → 47.77% → 47.70%`) rates barely moved across 2024–2026, yet scoring the 2024–2025 Hierarchical Bayes model on raw 2026 data produced a massive **`+2.70%p` whiff bias** and **`−2.34%p` swing bias**, pulling 90% coverage down to 79–80%. Inspecting feature distributions exposed the exact cause:
+
+- **Root cause**: With the **2026 ABS Challenge System**, Statcast switched `sz_top`/`sz_bot` from per-pitch operator crouch tagging to fixed height-percentage bounds. Mean zone height (`sz_top − sz_bot`) shrank from **`1.830 ft` (2025) → `1.592 ft` (2026, −13.0%; `sz_top` −2.64 in)** and `std(sz_top)` collapsed `0.192 → 0.105`.
+- **Effect**: Physical pitch height spread (`std(plate_z)` `0.964` vs. `0.966`) did not change, so dividing by a 13% smaller zone stretched `z_norm` outward by **`+14.3%`** (`std 0.532 → 0.608`). Pre-2026 models misread borderline 2026 pitches as balls outside the zone.
+- **Alignment**: Mapping 2026 `sz_top`/`sz_bot` back to pre-2026 coordinates using only the box geometry of 544 returning batters (zero 2026 pitch-outcome leakage) restored `std(z_norm)` to `0.534` (vs. `0.532` in 2025).
+
+**2026 Blind Validation Results Across 3 Core Pillars**
+
+| Pillar | Raw 2026 (Unaligned ABS) | Zone-Aligned 2026 | 2025 Holdout (Ref) | Takeaway |
+| --- | --- | --- | --- | --- |
+| **Hierarchical Bayes Whiff** (`n = 339,528`) | Bias +2.70%p · AUC 0.7973 · 90% cov **79%** | Bias **+0.59%p** · AUC **0.7968** (ll 0.4204) · 2024 `δ²` cov **87%** (returning 87%, naive 66%) | AUC 0.7928 · cov 89% | Locked `2024 δ²` generalizes to 2026 once zone units match |
+| **Hierarchical Bayes Swing** (`n = 711,835`) | Bias −2.34%p · AUC 0.8689 · 90% cov **80%** | Bias **+0.52%p** · AUC **0.8702** (ll 0.4468) · 2024 `δ²` cov **89%** (returning 88%, naive 62%) | cov 89% | Higher AUC + honest 90% calibration replicated |
+| **Location Backtest** (`2024` model → 2026 `7,991` pitches) | ≤0.5 ft −3.53 vs. >1.5 ft +2.72 · H2H **+1.23** | ≤0.5 ft **−2.46** vs. >1.5 ft **+2.18** · H2H **−1.10 [−4.23, +2.37]** | ≤0.5 ft −2.58 vs. >1.5 ft +2.27 · H2H −4.27 | Distance gradient holds 2 years out, but 2-year-stale model narrows H2H edge → annual refresh needed |
+| **Batter Swing Model F** (`2025→2026`, `278` full-season hitters) | — (zone-independent) | Whiff **r = +0.392** (slope 0.76) · Contact quality **r = +0.437** (slope 0.95) · Per-swing **r = +0.319** | Whiff 0.42 (0.78) · Contact 0.48 (1.09) | Full-season correlation and calibration replicate cleanly |
+| **Attack Angle +1° Archetype Rule** (`2025→2026`) | — | Contact per-swing **−0.07 [−1.3, +1.2]** · Power contact quality **+5.56** (F pred **+5.53**) | Contact +0.4 · Power +11.8 (F +5.5) | Resolves Case 9's open puzzle—on 2 full bat-tracking seasons, F (+5.53) matches actual (+5.56) |
+
+**Takeaway.** Silent upstream schema changes can break production sports models as severely as overfitting. Testing blindly on 2026 proved the necessity of monitoring tracking definitions (ABS zone units) and annual retraining for matchup models, while confirming two-year out-of-sample replication for Hierarchical Bayes calibration and Batter Swing Model F. Full log: `results/val_2026_summary.txt`.
+
 ## Validation Summary
 
-All checks trained on 2024 and evaluated on 2025. Brackets denote 95% confidence intervals. Run values are expected opposing runs per 100 pitches (negative = pitcher-favorable).
+Cases 1–9 were trained on 2024 and evaluated on 2025; Case 10 blindly tested the untouched models again on the 2026 regular season. Brackets denote 95% confidence intervals. Run values are expected opposing runs per 100 pitches (negative = pitcher-favorable).
 
 | Component | Validation Design | 2025 Out-of-Sample Result | Decision |
 | --- | --- | --- | --- |
@@ -323,6 +347,7 @@ All checks trained on 2024 and evaluated on 2025. Brackets denote 95% confidence
 | Command scatter in optimizer | 0.5 vs. 0.69 vs. pitcher-specific backtest | 0.69: −1.17 \[−2.71, +0.33\]; pitcher-specific: +1.59 \[−2.15, +5.64\] | Kept 0.50 ft default (Case 7) |
 | Hierarchical Bayes (whiff) | 2025 AUC/logloss + exact Bernoulli 90% coverage | AUC **0.7928** (best single); uncal 84% → 2024 `δ²` calibrated **89%** (returning **90%**, naive 65%) | Shipped calibrated intervals (Case 8) |
 | Swing-level + random effect | Same 286 + 103 untouched hitters | Swing AUC 0.780 → 0.868 yet what-if whiff **−0.14 \[−0.24, −0.04\]**; ensemble unconfirmed on 103 | Dropped, kept F (Case 9) |
+| **2026 Blind Holdout (3 pillars)** | 2026 regular season `711,835` pitches (after aligning −13% ABS `sz_top`/`sz_bot` shift) | HB whiff AUC **0.7968** · 90% cov **87%** / swing **89%** (2024 `δ²`), Batter F `25→26` **0.39 / 0.44** (Power +5.56 vs. F +5.53), 2024 location **−2.46 vs. +2.18** (H2H −1.10) | 2-yr replication + schema guard & annual refresh evidenced (Case 10) |
 
 All failed validation scripts (`validate_release.py`, `backtest.py`, `build_swing_hier.py`) remain in the repository for full transparency.
 
