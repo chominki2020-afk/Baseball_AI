@@ -58,6 +58,77 @@ plt.rcParams["axes.unicode_minus"] = False
 
 st.set_page_config(page_title="야구 AI 전략 시스템", page_icon="⚾", layout="wide")
 
+st.markdown("""
+<style>
+@import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css');
+
+html, body, [class*="css"] {
+    font-family: 'Pretendard', 'Noto Sans KR', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+.block-container {
+    padding-top: 1.4rem;
+    padding-bottom: 2.5rem;
+    max-width: 1360px;
+}
+div[data-testid="stMetric"] {
+    background: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 12px;
+    padding: 13px 16px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+div[data-testid="stMetricLabel"] {
+    font-size: 0.80rem !important;
+    font-weight: 600 !important;
+    color: #475569 !important;
+}
+div[data-testid="stMetricValue"] {
+    font-size: 1.48rem !important;
+    font-weight: 800 !important;
+    color: #0F172A !important;
+}
+button[data-baseweb="tab"] {
+    font-weight: 700 !important;
+    font-size: 0.94rem !important;
+    padding: 0.58rem 1.1rem !important;
+}
+section[data-testid="stSidebar"] {
+    border-right: 1px solid #E2E8F0;
+}
+.matchup-banner {
+    background: linear-gradient(135deg, #0F172A 0%, #1E3A8A 100%);
+    color: #FFFFFF;
+    padding: 1.2rem 1.6rem;
+    border-radius: 16px;
+    margin-bottom: 1.05rem;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);
+}
+.matchup-banner-kicker {
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: #93C5FD;
+    letter-spacing: 0.01em;
+    margin-bottom: 0.25rem;
+}
+.matchup-banner-title {
+    font-size: 1.55rem;
+    font-weight: 800;
+    color: #FFFFFF;
+    letter-spacing: -0.02em;
+    margin-bottom: 0.35rem;
+}
+.matchup-banner-sub {
+    font-size: 0.92rem;
+    color: #CBD5E1;
+}
+</style>
+""", unsafe_allow_html=True)
+
 # 새 환경(Streamlit Cloud 등)에서 모델 파일이 없으면 GitHub Release에서 한 번 받아 옴
 import bootstrap
 if bootstrap.missing():
@@ -204,23 +275,26 @@ def reason(r):
     return "존 경계 · 볼 되더라도 맞으면 약한 타구"
 
 
-def scoreboard(balls, strikes, outs, r1, r2, r3):
+def scoreboard(balls, strikes, outs, r1, r2, r3, dark=False):
     """중계 화면 같은 상황판 (다이아몬드 주자 + B/S/O 램프)"""
+    stroke = "#CBD5E1" if dark else "#94A3B8"
+    label_c = "#E2E8F0" if dark else "#475569"
+
     def base(x, y, on):
-        fill = "#f5a623" if on else "none"
+        fill = "#F59E0B" if on else "none"
         return (f'<rect x="{x - 11}" y="{y - 11}" width="22" height="22" transform="rotate(45 {x} {y})" '
-                f'fill="{fill}" stroke="#9aa0a6" stroke-width="2.5"/>')
+                f'fill="{fill}" stroke="{stroke}" stroke-width="2.4"/>')
 
     def lamps(label, n, total, color, y):
-        out = f'<text x="118" y="{y + 5}" font-size="15" font-weight="700" fill="#9aa0a6">{label}</text>'
+        out = f'<text x="118" y="{y + 5}" font-size="14" font-weight="700" fill="{label_c}">{label}</text>'
         for i in range(total):
             fill = color if i < n else "none"
-            out += f'<circle cx="{142 + i * 22}" cy="{y}" r="7.5" fill="{fill}" stroke="#9aa0a6" stroke-width="2"/>'
+            out += f'<circle cx="{142 + i * 22}" cy="{y}" r="7.5" fill="{fill}" stroke="{stroke}" stroke-width="2"/>'
         return out
-    return ('<svg viewBox="0 0 215 96" width="215" height="96" xmlns="http://www.w3.org/2000/svg">'
+    return ('<svg viewBox="0 0 215 96" width="205" height="92" xmlns="http://www.w3.org/2000/svg">'
             + base(52, 22, r2) + base(84, 52, r1) + base(20, 52, r3)
-            + lamps("B", balls, 3, "#34a853", 18) + lamps("S", strikes, 2, "#fbbc04", 46)
-            + lamps("O", outs, 2, "#ea4335", 74) + "</svg>")
+            + lamps("B", balls, 3, "#22C55E", 18) + lamps("S", strikes, 2, "#FACC15", 46)
+            + lamps("O", outs, 2, "#EF4444", 74) + "</svg>")
 
 
 def zone_axes(ax, stand, zh, title):
@@ -270,13 +344,14 @@ def x_mark(ax, x, z, label, color="#ea4335"):
 
 def card(color, title, sub, right, line2, line3=""):
     return f"""
-<div style="border-left:7px solid {color};background:rgba(127,127,127,.08);border-radius:8px;
-            padding:9px 13px;margin-bottom:8px;">
-  <div style="display:flex;justify-content:space-between;align-items:center;">
-    <b>{title} <span style="opacity:.6;font-weight:400">{sub}</span></b><span>{right}</span>
+<div style="background:#FFFFFF;border:1px solid #E2E8F0;border-left:6px solid {color};border-radius:12px;
+            padding:12px 16px;margin-bottom:9px;box-shadow:0 1px 3px rgba(15,23,42,.05);color:#0F172A;">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+    <b style="font-size:0.98rem;">{title} <span style="color:#64748B;font-weight:500;font-size:0.86rem;">{sub}</span></b>
+    <span style="font-weight:700;font-size:0.86rem;">{right}</span>
   </div>
-  <div style="margin-top:3px">{line2}</div>
-  <div style="font-size:.85rem;margin-top:2px;opacity:.75">{line3}</div>
+  <div style="margin-top:5px;font-size:0.91rem;line-height:1.5;color:#1E293B;">{line2}</div>
+  <div style="font-size:.84rem;margin-top:4px;color:#475569;line-height:1.45;">{line3}</div>
 </div>"""
 
 
@@ -286,15 +361,22 @@ def zone_h(bid):
 
 
 def header(title, pname, bname, stand, balls, strikes, outs, sit, extra_txt=""):
+    import html as _html
     on = [f"{b}루" for b, v in zip("123", sit[1:]) if v]
     sit_txt = f"{outs}아웃 · " + ("만루" if len(on) == 3 else ", ".join(on) + " 주자" if on else "주자 없음")
-    h1, h2 = st.columns([4, 1])
-    with h1:
-        st.title(title)
-        st.markdown(f"#### {pname} &nbsp;vs&nbsp; {bname} ({'우타' if stand == 'R' else '좌타'})")
-        st.markdown(f"카운트 **{balls}-{strikes}** · {sit_txt}{extra_txt}")
-    with h2:
-        st.markdown(scoreboard(balls, strikes, outs, *sit[1:]), unsafe_allow_html=True)
+    hand_txt = "우타" if stand == "R" else "좌타"
+    sb = scoreboard(balls, strikes, outs, *sit[1:], dark=True)
+    st.markdown(
+        f'<div class="matchup-banner">'
+        f'<div>'
+        f'<div class="matchup-banner-kicker">{_html.escape(str(title))}</div>'
+        f'<div class="matchup-banner-title">{_html.escape(str(pname))} &nbsp;vs&nbsp; {_html.escape(str(bname))} ({hand_txt})</div>'
+        f'<div class="matchup-banner-sub">카운트 <b>{balls}-{strikes}</b> · {_html.escape(sit_txt + str(extra_txt))}</div>'
+        f'</div>'
+        f'<div>{sb}</div>'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
 
 
 # ---------------------------------------------------------------- 타자 / 투수 공통 탭
