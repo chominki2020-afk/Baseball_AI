@@ -454,6 +454,16 @@ def load_tto():
         return json.load(f)
 
 
+
+@st.cache_data
+def load_framing():
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "framing_abs.json")
+    if not os.path.exists(p):
+        return None
+    import json
+    with open(p, encoding="utf-8") as f:
+        return json.load(f)
+
 def pitcher_tab(pid, pname):
     a = ars_all[ars_all["pitcher"] == pid].sort_values("usage", ascending=False)
     st.subheader(f"{pname}의 구종 (2024)")
@@ -1820,15 +1830,255 @@ def rep_page():
             "게임이론 비율로만 보여 줘요. 스윙·헛스윙 확률은 LightGBM + 선수 임베딩 신경망 평균이에요.")
 
 
+# ---------------------------------------------------------------- 🧤 포수 프레이밍 · 2026 ABS 분석 (사례 12)
+FRAMEM = "🧤 포수 · ABS"
+
+
+def framing_page():
+    import html as _html
+    import plotly.graph_objects as go
+
+    F = load_framing()
+    if F is None:
+        st.error("data/framing_abs.json 이 필요해요. `python build_framing.py`를 먼저 실행하세요.")
+        st.stop()
+
+    s24, s25, s26 = F["seasons"]["2024"], F["seasons"]["2025"], F["seasons"]["2026"]
+    chg = F["headline_changes_pct"]
+    rep = F["repeatability"]
+    fc = F["abs_challenges"]["full_count_32"]
+    cmp = fc["comparison"]
+
+    st.markdown(
+        '<div class="matchup-banner">'
+        '<div>'
+        '<div class="matchup-banner-kicker">CASE 12 · 2024~2026 노스윙 1,053,424구 · 계층 베이즈 + ABS 자연실험</div>'
+        '<div class="matchup-banner-title">🧤 포수 프레이밍 &amp; 2026 ABS 도입 전후 가치 변화</div>'
+        '<div class="matchup-banner-sub">'
+        '시즌별 경기 단위 OOF LightGBM + 교차 랜덤효과(포수 · 경기[주심+구장] · 투수 · 타자)와 '
+        '2026 비절단 3-2 풀카운트 챌린지(989건)를 통합 분석했습니다.'
+        '</div></div></div>',
+        unsafe_allow_html=True,
+    )
+
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("2026 규정 포수 Runs SD", f"{s26['qual_eb_runs_sd']:.2f}점", f"24~25 평균 대비 {chg['qual_eb_runs_sd']:+.1f}%")
+    k2.metric("2026 주심·구장 편차 (τ_game)", f"{s26['tau_game']:.3f}", f"24~25 평균 대비 {chg['tau_game']:+.1f}%")
+    r2425_26 = rep["2024+2025->2026 (ABS 전환)"]["runs_1k"]
+    k3.metric("24~25 → 2026 프레이밍 재현성", f"r = {r2425_26['r']:+.3f}", f"기울기 {r2425_26['slope']:.2f} (천장 반감·순위 유지)")
+    k4.metric("3-2 비절단 챌린지 번복률", f"수비 {cmp['pa']*100:.1f}%", f"공격 {cmp['pb']*100:.1f}% (n={fc['n_total']})")
+
+    t1, t2, t3 = st.tabs([
+        "🏆 포수 프레이밍 리더보드 (2024~2026)",
+        "📐 2026 ABS 존 4면 변화 & 압축",
+        "⚖️ 2026 ABS 챌린지 (3-2 비절단 검증)",
+    ])
+
+    def _style_fig(fig, height=400):
+        fig.update_layout(
+            height=height,
+            paper_bgcolor="#FFFFFF",
+            plot_bgcolor="#FFFFFF",
+            font=dict(family="Pretendard, Noto Sans KR, sans-serif", color="#0F172A", size=12),
+            margin=dict(l=14, r=22, t=42, b=34),
+        )
+        fig.update_xaxes(gridcolor="#F1F5F9", zerolinecolor="#CBD5E1")
+        fig.update_yaxes(gridcolor="#F1F5F9", zerolinecolor="#CBD5E1")
+        return fig
+
+    with t1:
+        c1, c2 = st.columns([1.2, 2.0])
+        yr = c1.radio("시즌 선택", ["2026", "2025", "2024"], horizontal=True, key="fr_yr")
+        min_p = c2.slider("최소 노스윙 투구 수", 500, 5000, 1500, 250, key="fr_minp")
+        dfc = pd.DataFrame(F["catchers"][yr])
+        dfc = dfc[dfc["n_taken"] >= min_p].sort_values("eb_runs", ascending=False).reset_index(drop=True)
+        dfc.insert(0, "순위", np.arange(1, len(dfc) + 1))
+
+        if len(dfc) > 0:
+            show_sub = pd.concat([dfc.head(12), dfc.tail(8)]).drop_duplicates(subset=["id"])
+            show_sub = show_sub.sort_values("eb_runs", ascending=True)
+            colors = ["#1D4ED8" if v >= 0 else "#D97706" for v in show_sub["eb_runs"]]
+            fig_lb = go.Figure(go.Scatter(
+                x=show_sub["eb_runs"],
+                y=show_sub["name"],
+                mode="markers",
+                marker=dict(size=10, color=colors, line=dict(width=1.5, color="#FFFFFF")),
+                error_x=dict(
+                    type="data", symmetric=False,
+                    array=show_sub["eb_runs_hi90"] - show_sub["eb_runs"],
+                    arrayminus=show_sub["eb_runs"] - show_sub["eb_runs_lo90"],
+                    color="rgba(148,163,184,0.7)", thickness=2,
+                ),
+                customdata=show_sub[["n_taken", "eb_runs_1k", "eb_strikes"]].to_numpy(),
+                hovertemplate=(
+                    "<b>%{y}</b><br>"
+                    "EB Framing Runs: %{x:+.1f}점<br>"
+                    "1,000구당: %{customdata[1]:+.2f}점<br>"
+                    "추가 스트라이크: %{customdata[2]:+.1f}개 (노스윙 %{customdata[0]:,}구)<extra></extra>"
+                ),
+            ))
+            fig_lb.add_vline(x=0, line_dash="dash", line_color="#64748B")
+            fig_lb.update_layout(
+                title=f"{yr} 시즌 상위 12명 · 하위 8명 포수 EB Framing Runs [90% 구간]",
+                xaxis_title="EB Framing Runs (높을수록 수비 이득)",
+            )
+            st.plotly_chart(_style_fig(fig_lb, height=480), width="stretch")
+
+            tbl = dfc.copy()
+            tbl["구간90"] = [f"[{lo:+.1f}, {hi:+.1f}]" for lo, hi in zip(tbl["eb_runs_lo90"], tbl["eb_runs_hi90"])]
+            pre_num = pd.to_numeric(tbl["pre_runs_1k"], errors="coerce")
+            tbl["전후변화"] = np.where(pre_num.notna(), tbl["eb_runs_1k"] - pre_num, np.nan)
+            cols_show = ["순위", "name", "n_taken", "eb_runs", "구간90", "eb_strikes", "eb_runs_1k", "pre_runs_1k"]
+            if yr == "2026":
+                cols_show.append("전후변화")
+            st.dataframe(
+                tbl[cols_show].rename(columns={
+                    "name": "포수", "n_taken": "노스윙 투구", "eb_runs": "EB Runs",
+                    "구간90": "90% 구간", "eb_strikes": "추가 스트라이크",
+                    "eb_runs_1k": "Runs/1k", "pre_runs_1k": "24~25 Runs/1k", "전후변화": "ABS 변화(/1k)",
+                }),
+                hide_index=True,
+                width="stretch",
+            )
+
+            st.markdown("#### 🔎 포수별 2024 → 2025 → 2026 프레이밍 추이")
+            sel_c = st.selectbox("포수 선택", dfc["name"].tolist(), key="fr_cat_sel")
+            sel_id = int(dfc.loc[dfc["name"] == sel_c, "id"].iloc[0])
+            hist = []
+            for y_s in ["2024", "2025", "2026"]:
+                hit = [r for r in F["catchers"][y_s] if r["id"] == sel_id]
+                if hit:
+                    h = hit[0]
+                    hist.append({"시즌": y_s, "EB Runs": h["eb_runs"], "Runs/1k": h["eb_runs_1k"],
+                                 "하한90": h["eb_runs_lo90"], "상한90": h["eb_runs_hi90"], "노스윙": h["n_taken"]})
+            if hist:
+                hdf = pd.DataFrame(hist)
+                h1, h2 = st.columns([1.2, 1.0])
+                with h1:
+                    fig_h = go.Figure(go.Bar(
+                        x=hdf["시즌"], y=hdf["EB Runs"],
+                        marker_color=["#64748B" if s != "2026" else "#1D4ED8" for s in hdf["시즌"]],
+                        error_y=dict(type="data", symmetric=False,
+                                     array=hdf["상한90"] - hdf["EB Runs"],
+                                     arrayminus=hdf["EB Runs"] - hdf["하한90"]),
+                        text=[f"{v:+.1f}점" for v in hdf["EB Runs"]],
+                        textposition="outside",
+                    ))
+                    fig_h.add_hline(y=0, line_color="#94A3B8")
+                    fig_h.update_layout(title=f"{sel_c} 시즌별 EB Framing Runs (90% 구간)")
+                    st.plotly_chart(_style_fig(fig_h, height=300), width="stretch")
+                with h2:
+                    st.dataframe(hdf[["시즌", "노스윙", "EB Runs", "Runs/1k"]], hide_index=True, width="stretch")
+        else:
+            st.info("조건을 만족하는 포수가 없습니다. 최소 투구 수를 줄여 보세요.")
+
+    with t2:
+        st.info(
+            "**핵심 메커니즘**: 2026 ABS 도입으로 기초 스트라이크존 판별이 훨씬 날카로워지면서 "
+            f"(OOF LogLoss `{s25['oof_logloss']:.4f}` → **`{s26['oof_logloss']:.4f}`**, `τ_game` **`{chg['tau_game']:+.1f}%`**) "
+            f"규정 포수 Framing Runs 표준편차가 **`{chg['qual_eb_runs_sd']:+.1f}%`** 압축됐습니다. "
+            "특히 **상단·하단 수직 프레이밍(`τ` −24~26%)**이 크게 줄어든 반면, **몸쪽·바깥쪽 좌우 경계는 그대로 유지**됐습니다."
+        )
+        edf = pd.DataFrame(F["edges"])
+        g1, g2 = st.columns(2)
+        with g1:
+            fig_pcs = go.Figure()
+            for yr_k, col_c in [("2024", "#94A3B8"), ("2025", "#3B82F6"), ("2026", "#0F172A")]:
+                fig_pcs.add_trace(go.Bar(
+                    name=f"{yr_k}년", x=edf["edge_ko"], y=edf[f"phys_cs_{yr_k}"] * 100.0,
+                    marker_color=col_c, text=[f"{v*100:.1f}%" for v in edf[f"phys_cs_{yr_k}"]],
+                    textposition="outside",
+                ))
+            fig_pcs.update_layout(barmode="group", title="동일 물리 좌표 존 4면 스트라이크율 (%) 변화", yaxis_title="콜드스트라이크율 (%)")
+            st.plotly_chart(_style_fig(fig_pcs, height=360), width="stretch")
+        with g2:
+            fig_et = go.Figure()
+            for yr_k, col_c in [("2024", "#94A3B8"), ("2025", "#3B82F6"), ("2026", "#DC2626")]:
+                fig_et.add_trace(go.Bar(
+                    name=f"{yr_k}년", x=edf["edge_ko"], y=edf[f"tau_{yr_k}"],
+                    marker_color=col_c, text=[f"{v:.3f}" for v in edf[f"tau_{yr_k}"]],
+                    textposition="outside",
+                ))
+            fig_et.update_layout(barmode="group", title="존 4면별 포수 프레이밍 실력 분산 (τ_catcher)", yaxis_title="τ_catcher (로그오즈 SD)")
+            st.plotly_chart(_style_fig(fig_et, height=360), width="stretch")
+
+        # 시즌 비교표
+        s_rows = []
+        for yr_k in ["2024", "2025", "2026"]:
+            s = F["seasons"][yr_k]
+            s_rows.append({
+                "시즌": f"{yr_k} ({'ABS 챌린지' if yr_k == '2026' else 'ABS 전'})",
+                "노스윙 투구": f"{s['n_taken']:,}",
+                "기초 OOF LogLoss": round(s["oof_logloss"], 4),
+                "τ_catcher": round(s["tau_catcher"], 4),
+                "τ_game (주심+구장)": round(s["tau_game"], 4),
+                "규정 Runs SD": round(s["qual_eb_runs_sd"], 2),
+                "P90-P10": round(s["qual_eb_runs_p90_p10"], 2),
+                "최상/최하위": f"{s['qual_eb_runs_max']:+.1f} / {s['qual_eb_runs_min']:+.1f}",
+                "전→후반기 OOF ΔLL(bps)": round(s["half_oof"]["ll_gain_bps"], 2),
+            })
+        st.dataframe(pd.DataFrame(s_rows), hide_index=True, width="stretch")
+
+    with t3:
+        st.warning(
+            "**통계 함정 경고 (타석 종료 중도절단 · Censoring)**: Statcast `des`에는 타석이 끝난 투구 챌린지(`2,662`건)만 기록됩니다. "
+            "그래서 `0-2~2-2`에서는 수비 챌린지가 번복(삼진 종료)될 때만 기록되어 번복률이 100%로, `3-0~3-1`에서는 반대로 공격이 100%로 왜곡됩니다. "
+            "어떤 판정이 나와도 타석이 끝나는 **`3-2` 풀카운트(`989`건)**만 왜곡 없는 정면 비교가 가능합니다."
+        )
+        e32 = pd.DataFrame(fc["by_edge"])
+        c_left, c_right = st.columns([1.3, 1.0])
+        with c_left:
+            fig_32 = go.Figure()
+            fig_32.add_trace(go.Bar(
+                name="수비 (포수·투수)", x=e32["edge_ko"], y=e32["def_overturn"] * 100.0,
+                marker_color="#1D4ED8", text=[f"{v*100:.1f}% (n={n})" for v, n in zip(e32["def_overturn"], e32["n_def"])],
+                textposition="outside",
+            ))
+            fig_32.add_trace(go.Bar(
+                name="공격 (타자)", x=e32["edge_ko"], y=e32["off_overturn"] * 100.0,
+                marker_color="#D97706", text=[f"{v*100:.1f}% (n={n})" for v, n in zip(e32["off_overturn"], e32["n_off"])],
+                textposition="outside",
+            ))
+            fig_32.update_layout(
+                barmode="group",
+                title="2026 비절단 3-2 풀카운트 존 4면별 챌린지 번복률 (%)",
+                yaxis=dict(title="번복률 (%)", range=[0, 65]),
+            )
+            st.plotly_chart(_style_fig(fig_32, height=370), width="stretch")
+        with c_right:
+            st.markdown("#### 24~25 프레이밍 그룹별 2026 결과")
+            tdf = pd.DataFrame(F["abs_challenges"]["tier_comparison"])
+            st.dataframe(
+                tdf[["tier", "n", "pre_runs_1k", "y26_raw_runs_1k", "off_chal_per1k", "off_32_overturn", "def_32_overturn"]].assign(
+                    off_32_overturn=lambda d: (d["off_32_overturn"] * 100).round(1),
+                    def_32_overturn=lambda d: (d["def_32_overturn"] * 100).round(1),
+                ).round(2).rename(columns={
+                    "tier": "24~25 그룹", "n": "포수 수", "pre_runs_1k": "24~25 /1k",
+                    "y26_raw_runs_1k": "26 원시 /1k", "off_chal_per1k": "타자챌린지/1k",
+                    "off_32_overturn": "3-2 타자번복%", "def_32_overturn": "3-2 수비번복%",
+                }),
+                hide_index=True, width="stretch",
+            )
+            mt = F["abs_challenges"]["mechanism_tests"]
+            st_off = mt["pre_framing_vs_off_chal_per1k"]
+            st_ov = mt["pre_framing_vs_off_over32_per1k"]
+            st.caption(
+                f"메커니즘 검증(n={mt['n_catchers']}명): 24~25 프레이밍 실력 vs 2026 타자 챌린지 빈도 "
+                f"`r = {st_off['r']:+.3f} [{st_off['r_lo']:+.3f}, {st_off['r_hi']:+.3f}]`, "
+                f"3-2 타자 번복 빈도 `r = {st_ov['r']:+.3f} [{st_ov['r_lo']:+.3f}, {st_ov['r_hi']:+.3f}]` — "
+                "방향은 양수지만 1시즌 챌린지 표본 한계로 95% CI가 0을 걸쳐 개인별 타깃팅 효과는 보류했습니다."
+            )
+
+
 # ---------------------------------------------------------------- 사이드바: 메뉴 4개 → 화면 안에서 세부 화면 고르기
 MATCH, DEV = "⚾ 매치업 분석", "🛠️ 선수 개선"
 TOP_HELP = {MATCH: "투수 vs 타자 한 타석: 볼배합 · 노림수 · 게임이론 · 3D 투구 궤적",
-            DEV: "선수 한 명을 더 좋게: 투수 공 모양 · 타자 스윙 목표 · 비슷한 선수",
+            DEV: "선수 한 명을 더 좋게: 투수 공 모양 · 타자 스윙 목표 · 포수 프레이밍·ABS · 비슷한 선수",
             REPM: "상대 팀과의 시리즈 대비 리포트 (PDF로 저장)",
             AIM: "궁금한 걸 물으면 위 모델들을 써서 답해 줘요 (API 키 필요)"}
 MATCH_SUB = {"🛡️ 수비 · 볼배합": "🛡️ 수비팀", "⚔️ 공격 · 노림수": "⚔️ 공격팀", "♟️ 게임이론": GAMEM,
              "🎯 투구 궤적": "🎯 투구 궤적"}
-DEV_SUB = {"🛠️ 투수": MECH, "🏏 타자": BAT, "🧬 비슷한 선수 찾기": EMBM}
+DEV_SUB = {"🛠️ 투수": MECH, "🏏 타자": BAT, "🧤 포수 · ABS": FRAMEM, "🧬 비슷한 선수 찾기": EMBM}
 
 with st.sidebar:
     top = st.radio("메뉴", [MATCH, DEV, REPM, AIM], index=0, key="top_mode", label_visibility="collapsed")
@@ -1854,6 +2104,9 @@ if mode == AIM:
     st.stop()
 if mode == EMBM:
     emb_page()
+    st.stop()
+if mode == FRAMEM:
+    framing_page()
     st.stop()
 if mode == GAMEM:
     game_page()

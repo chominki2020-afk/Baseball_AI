@@ -362,6 +362,35 @@ Similarly, the 4+-pitch-arsenal TTO 3 mitigation (`−2.3 [−9.8, +6.3]` / `−
 
 Every bucket separates cleanly with zero overlapping 95% CIs (`0.274 → 0.347`, **+73 pts spread**). Even top-15% starters reach `0.329` expected `xwOBA` in TTO 3—`+19 pts` worse than an average fresh reliever (`0.310`) and `+29 pts` worse than a platoon-advantaged reliever (`0.300`). Validated physical fatigue profiles and the FE-anchored pull table are live on the Defense → Pitcher Arsenal tab. Full log: `results/tto_2026.txt`.
 
+
+---
+
+## Case 12. Catcher Framing & 2026 ABS Challenge Value Shift (2024–2025 vs. 2026)
+
+**Question.** How much catcher framing value survived MLB's 2026 **ABS Challenge System**? Did framing shrink uniformly across the strike zone or shift across borders? Evaluated on **`1,053,424` taken pitches** (`0%` missing `fielder_2`, 148 catchers) across 2024–2026 and **`2,662` PA-ending 2026 ABS pitch challenges** via `build_framing.py`.
+
+**Model (reusing Case 8 Hierarchical Bayes).** Each season fits a game-grouped 2-fold OOF LightGBM baseline using only pitch coordinates (`plate_x`, `plate_z`, `sz_top`/`sz_bot`), count, handedness, and pitch shape, followed by crossed random effects (`build_hier.fit_re`, Laplace + EM) for **`catcher`, `game_pk` (absorbing both home-plate umpire bias and park calibration since Statcast `umpire` is null), `pitcher`, and `batter`**. Expected extra strikes are weighted by pooled 2024–2026 empirical count run values (`0-0` 0.072 to `3-2` 0.584 runs) to produce **EB Framing Runs with 90% credible intervals**.
+
+**Finding 1 — A sharper zone compressed catcher Framing Runs SD by −41.7%.**
+
+| Season | Taken Pitches | Base OOF AUC / LogLoss | `τ_catcher` | `τ_game` (Ump+Park) | Qualified Runs SD (P90−P10) | Max / Min Runs | H1→H2 OOF ΔLogLoss |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 2024 (Pre-ABS) | 343,592 | 0.9851 / 0.1471 | 0.186 | 0.354 | **5.42** (13.76) | +20.5 / −9.5 | +4.43 bps |
+| 2025 (Pre-ABS) | 353,336 | 0.9861 / 0.1418 | 0.139 | 0.342 | **4.19** (9.55) | +17.6 / −9.1 | +2.72 bps |
+| **2026 (ABS Challenge)** | **356,496** | **0.9908 / 0.1151** | **0.161** | **0.297 (−14.7%)** | **2.80 (−41.7%)** (7.02) | **+8.7 / −6.0** | **+0.78 bps (−78%)** |
+
+Log-odds `τ_catcher` (`0.161`) did not vanish, yet a much sharper league-wide strike zone (OOF LogLoss `0.1445 → 0.1151`) and **`−14.7%` lower umpire/park variance (`τ_game`)** cut qualified catcher Framing Runs SD by **`−41.7%`** and more than halved the top framing ceiling (`+20.5 / +17.6 → +8.7` runs; e.g., Patrick Bailey `+2.37 → +0.62 runs/1k`). Within-season H1→H2 out-of-sample LogLoss lift from catcher identity also fell `78%` (`+3.58 → +0.78 bps`).
+
+**Finding 2 — Framing did not disappear; vertical framing shrank while horizontal edge framing held steady.**
+- **Cross-season out-of-sample repeatability** (prior EB → next-season raw unshrunk runs/1k): `2024→2025` **`r = +0.562 [+0.335, +0.720]`** vs. `2025→2026` **`r = +0.458 [+0.273, +0.639]`** (`2024–25→2026`, `n = 61`, **`r = +0.463`, slope `0.56`**). Top-third 2024–25 framers compressed from `+0.91 → +0.49 runs/1k` while bottom-third stayed at `−0.74/1k`.
+- **Four-border decomposition**: In fixed physical coordinates, 2026 ABS dropped top-band called strikes by **`−16.8%p`** (`60.2% → 43.4%`) and raised bottom-band strikes by **`+10.0%p`** (`63.8% → 73.8%`). Catcher `τ_catcher` shrank **`−23.6%` on the top edge** and **`−25.8%` on the bottom edge**, while **inside (`+3.0%`) and outside (`+6.6%`, repeatability `r = +0.373 → +0.453`) held firm**.
+
+**Trap — Terminal-PA censoring in Statcast ABS challenges & uncensored `3-2` full-count analysis (`n = 989`).** Because Statcast `des` only logs plate-appearance-ending events, non-`3-2` counts suffer **100% / 0% censoring** (`0-2~2-2` logs only defense overturns and offense confirmations; `3-0~3-1` does the exact inverse). Only **`3-2` full counts (`n = 989`)** end the PA unconditionally regardless of outcome:
+- **Uncensored `3-2` overturn rate**: **Defense `43.9%` (`217/494`) [39.7, 48.2%]** vs. **Offense `38.4%` (`190/495`) [33.9, 42.6%]** (`+5.5%p [−0.1, +12.0%p]`). Each overturned `3-2` pitch flips expected runs by `0.584` (`|ΔRE| = 0.297` one-sided from 3-2 baseline; `|ΔWPA| = 2.86%p`).
+- **Border asymmetry on `3-2`**: Defense dominated **top (`50.5%` vs. offense `27.7%`, `n = 146`)** and **bottom (`50.3%` vs. `39.8%`, `n = 381`)** challenges; batters only led on **inside (`39.2%` vs. `31.8%`, `n = 181`)**.
+- **Unconfirmed hypothesis**: Continuous correlation between 2024–25 framing skill and 2026 opponent challenge rate (`r = +0.118 [−0.093, +0.318]`) or `3-2` batter overturns (`r = +0.141 [−0.096, +0.366]`) leaned positive (top-third 40.1% vs. bottom-third 30.7%) but spanned zero on single-season volume, so individual targeting is not claimed as proven.
+
+**Takeaway.** Challenge-era ABS does not eliminate framing—it **halves its run ceiling (−41.7% SD) and shifts relative edge value from vertical to horizontal borders**. Shipped in the app under **Player Development → 🧤 Catcher · ABS**; full log in `results/framing_abs_2026.txt`.
 ## Validation Summary
 
 Cases 1–9 were trained on 2024 and evaluated on 2025; Case 10 blindly tested the untouched models again on the 2026 regular season. Brackets denote 95% confidence intervals. Run values are expected opposing runs per 100 pitches (negative = pitcher-favorable).
@@ -386,6 +415,7 @@ Cases 1–9 were trained on 2024 and evaluated on 2025; Case 10 blindly tested t
 | Swing-level + random effect | Same 286 + 103 untouched hitters | Swing AUC 0.780 → 0.868 yet what-if whiff **−0.14 \[−0.24, −0.04\]**; ensemble unconfirmed on 103 | Dropped, kept F (Case 9) |
 | **2026 Blind Holdout (3 pillars)** | 2026 regular season `711,835` pitches (after aligning −13% ABS `sz_top`/`sz_bot` shift) | HB whiff AUC **0.7968** · 90% cov **87%** / swing **89%** (2024 `δ²`), Batter F `25→26` **0.39 / 0.44** (Power +5.56 vs. F +5.53), 2024 location **−2.46 vs. +2.18** (H2H −1.10) | 2-yr replication + schema guard & annual refresh evidenced (Case 10) |
 | **Starter Fatigue & TTO Pull Timing** | 2024–2025 within-start FE → 2026 blind (`103,368` PAs · 152 starters) | 2026 FE TTO 3 **+30.1 pts**; velo/arm-drop repeatability **`r = 0.66 / 0.64`** vs. individual TTO xwOBA **`r = 0.056`** (dropped); FE-anchored backtest **0.274 → 0.347** (+73 pts) | Shipped physical fade + FE pull table; dropped individual TTO & pooled pitch count (Case 11) |
+| **Catcher Framing & 2026 ABS Shift** | 1.05M taken pitches (2024–2026) HB + `3-2` uncensored challenges (`n = 989`) | Qualified Runs SD **−41.7%** (`5.42/4.19→2.80`), `τ_game` **−14.7%**, vertical `τ` **−24–26%** vs. horizontal intact, `24–25→26` **`r = 0.46`** (slope 0.56); `3-2` Def 43.9% vs. Off 38.4% | Shipped Catcher·ABS view; held back individual challenge-targeting claim (`r=0.12`, CI spans 0) (Case 12) |
 
 All failed validation scripts (`validate_release.py`, `backtest.py`, `build_swing_hier.py`) remain in the repository for full transparency.
 
@@ -393,7 +423,7 @@ All failed validation scripts (`validate_release.py`, `backtest.py`, `build_swin
 
 **Tech Stack**
 
-- **Data**: MLB Statcast 2024–2025 (`pybaseball`), ~1.4M pitches including bat-tracking kinematics.
+- **Data**: MLB Statcast 2024–2026 (`pybaseball`), ~2.1M pitches including bat-tracking kinematics and 2026 ABS challenge logs.
 - **Modeling**: LightGBM (matchup, swing, batted ball), logistic/ridge parametric style equations, PyTorch multi-task neural network with player embeddings (exported to NumPy), Hierarchical Bayes (Laplace approximation + EM + Paule-Mandel residual calibration).
 - **Statistics**: Fixed effects, player-clustered bootstrap, empirical-Bayes shrinkage, seasonal natural experiments, measurement-noise ceilings.
 - **Game Theory**: Mixed-strategy equilibrium (indifference principle) and inverse estimation of anticipation parameter β.
