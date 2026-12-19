@@ -362,6 +362,16 @@ def batter_tab(bid, stand):
                    "[90% 구간]은 계층 베이즈 모델의 불확실성이에요 (2024·2025, 구간 보정) — 2025 검증에서 실제 값이 구간에 89% 들어갔어요 (기존 타자 90%).")
 
 
+@st.cache_data
+def load_tto():
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "tto_summary.json")
+    if not os.path.exists(p):
+        return None
+    import json
+    with open(p, encoding="utf-8") as f:
+        return json.load(f)
+
+
 def pitcher_tab(pid, pname):
     a = ars_all[ars_all["pitcher"] == pid].sort_values("usage", ascending=False)
     st.subheader(f"{pname}의 구종 (2024)")
@@ -380,6 +390,41 @@ def pitcher_tab(pid, pname):
         st.metric("제구 오차 (추정)", SC.command_text(CMD, pid),
                   help="3볼·2-0 카운트 패스트볼(의도가 거의 '스트라이크 넣기' 하나)이 흩어진 정도. 해마다 이어지고(r 0.33) 다음 시즌 볼넷률과 "
                        "관련 있음(r 0.37). 추천 계산엔 리그 공통 가정(사이드바 '제구 오차')을 써요 — 투수별 값을 넣어도 백테스트에서 나아지지 않았어요.")
+
+    tto = load_tto()
+    if tto and str(int(pid)) in tto.get("pitchers", {}):
+        tp = tto["pitchers"][str(int(pid))]
+        st.markdown("---")
+        st.subheader("⏱️ 선발 피로도 · 타순 3순환(TTO) 교체 타이밍")
+        c1, c2, c3 = st.columns(3)
+        c1.metric("TTO 3−1 직구 구속 변화", f"{tp['d_velo']:+.2f} mph", f"1순환 평균 {tp['velo1']:.1f} mph",
+                  help="2024~2026 선발 3순환 등판 기준. 해마다 강하게 이어지는 고유 성향(2026 재현성 r = +0.657).")
+        c2.metric("TTO 3−1 타점 높이 변화", f"{tp['d_relz']:+.2f} in", f"3순환 등판 {tp['starts3']}회",
+                  help="경기 후반 팔 처짐 경향(2026 재현성 r = +0.636).")
+        c3.metric("TTO 3−1 수직 무브 변화", f"{tp['d_ivb']:+.2f} in",
+                  help="경기 후반 직구 수직 무브먼트(IVB) 변화(2026 재현성 r = +0.425).")
+
+        b0, b1, b2 = tto["base_coef"]
+        base_xw = tto["base_intercept"] + b0 * tp["pit_xw"] + b1 * tto["lg_bat_xwoba"] + b2 * 0.45
+        rp_avg, rp_same, rp_high = tto["rp_avg"], tto["rp_same"], tto["rp_high"]
+        rows_t = []
+        for t_lab, off_k in (("TTO 1 (1~9번)", None), ("TTO 2 (10~18번)", "2"), ("TTO 3 (19~27번)", "3"), ("TTO 4+ (28번+)", "4")):
+            xw = base_xw + (tto["tto_offset"][off_k] if off_k else 0.0)
+            g_avg = (xw - rp_avg) * 1000
+            verdict = "잔류 유리" if g_avg < 0 else ("경계" if g_avg < 10 else ("교체 권장" if g_avg < 20 else "교체 강추"))
+            rows_t.append({
+                "타순 순환": t_lab,
+                "선발 잔류 예상 xwOBA": f"{xw:.3f}",
+                "평균 구원 대비": f"{g_avg:+.1f} pts",
+                "같은 손 구원 대비": f"{(xw - rp_same) * 1000:+.1f} pts",
+                "필승조 대비": f"{(xw - rp_high) * 1000:+.1f} pts",
+                "판정 (평균 구원 기준)": verdict,
+            })
+        st.dataframe(pd.DataFrame(rows_t), hide_index=True, width="stretch")
+        st.caption(
+            "개인별 TTO 실점 페널티는 2026 재현성이 없어(r = +0.056) 기각했고, 생존 편향을 제거한 리그 공통 등판 내 고정효과(+12.2 / +24.3 / +29.1 pts)와 "
+            "이 투수의 기초 실력(xwOBA)을 결합했어요. 2026 블라인드 검증(103,368타석): 잔류 강추 구간 실제 xwOBA 0.274 vs 교체 강추 0.347 (사례 11)."
+        )
 
 
 def spray_fan(summary, league, stand):

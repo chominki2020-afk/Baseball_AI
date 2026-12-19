@@ -24,8 +24,9 @@
 | Do MLB pitchers play close to minimax equilibrium? | League-wide play is near equilibrium. **0-2 offspeed** is the only cell outperforming fastballs across both seasons (**−0.74 to −1.07 runs/100 pitches**) |
 | Do deep-learning player embeddings add value? | Whiff AUC **0.787 → 0.792** (and **0.797** ensembled with LightGBM) → adopted for swing/whiff probabilities and player similarity map; no gain in run-value location ranking backtests → kept LightGBM for ranking |
 | Do these findings hold blindly in 2026? | Blind check on 711k 2026 pitches uncovered an **ABS −13% `sz_top`/`sz_bot` schema shift**. After unit alignment: Hierarchical Bayes whiff **AUC 0.7968** · 90% cov **87%** / swing **89%** (locked `2024 δ²`); Batter F **r = 0.39 / 0.44** (Power actual **+5.56** vs. F **+5.53**); 2024 location gradient holds (**−2.46 vs. +2.18**) while H2H narrows (**−1.10**, showing need for annual retraining) (Case 10) |
+| When should a starter be pulled in TTO 3? | Within-start FE (removing survivorship bias) reveals a **+30.1 xwOBA pts** TTO 3 penalty in 2026. Pitcher **velo fade (`r = 0.657`) & arm-slot drop (`r = 0.636`)** repeat strongly, while individual TTO xwOBA penalties are noise (`r = 0.056`, dropped). FE-anchored pull model 2026 backtest (`103,368` PAs): Strong Keep **0.274** vs. Strong Pull **0.347** (+73 pts, Case 11) |
 
-Full diagnostic write-ups—what failed, how it was caught, and what changed—are documented in [Case Studies (10 Deep Dives)](docs/CASE_STUDY_EN.md).
+Full diagnostic write-ups—what failed, how it was caught, and what changed—are documented in [Case Studies (11 Deep Dives)](docs/CASE_STUDY_EN.md).
 
 ## System Architecture
 

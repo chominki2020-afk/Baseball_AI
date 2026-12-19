@@ -325,6 +325,43 @@ Removing the random effect (`G0`) behaved nearly identically (0.30 / 0.47 / 0.25
 
 **Takeaway.** Silent upstream schema changes can break production sports models as severely as overfitting. Testing blindly on 2026 proved the necessity of monitoring tracking definitions (ABS zone units) and annual retraining for matchup models, while confirming two-year out-of-sample replication for Hierarchical Bayes calibration and Batter Swing Model F. Full log: `results/val_2026_summary.txt`.
 
+---
+
+## Case 11. Starter Fatigue, Third-Time-Through-the-Order (TTO) Decomposition, and Bullpen Pull Timing (2024–2025 → 2026)
+
+**Question.** How large is the true TTO penalty once manager survivorship bias is removed? Which aspects of late-outing fade repeat across seasons—physical stuff loss or individual TTO run-prevention collapse? Trained on 2024–2025 (`9,602` starts, `211,438` starter PAs) and evaluated blindly on 2026 (`4,858` starts, `104,230` starter PAs) via `build_tto.py`.
+
+**Trap 1 — Manager survivorship bias.** Raw 2024–2025 starter `xwOBA` climbs `0.311 (TTO 1) → 0.321 (TTO 2) → 0.334 (TTO 3)` and then *appears to drop* to `0.327` in `TTO 4+`, because managers only leave dominating starters in for the 4th time through. Controlling for **within-start fixed effects (`game_pk × pitcher` FE + prior batter quality + platoon)** exposes the true monotonic penalty:
+
+- **2024–2025 Within-Start FE**: `TTO 2 +12.2 [+8.5, +15.5]` → `TTO 3 +24.3 [+20.0, +28.4]` → **`TTO 4+ +29.1 [+6.0, +56.9]`** xwOBA pts (`wOBA +12.6 / +29.4 / +37.0`)
+- **2026 Blind Within-Start FE**: `TTO 2 +16.9 [+11.6, +21.3]` → `TTO 3 +30.1 [+23.2, +37.3]` → **`TTO 4+ +41.8`** (`wOBA +16.9 / +25.9 / +43.2`)
+
+**Physical fade is highly repeatable; individual TTO run penalty is noise (`2024–2025 → 2026`, `n = 152` starters).**
+
+| Pitcher Metric (`TTO 3 − TTO 1`) | 2024–2025 → 2026 `r` [95% CI] | Decision |
+| --- | --- | --- |
+| **Fastball velocity drop (`mph`)** | **`+0.657 [+0.565, +0.740]`** (slope 0.58) | **Shipped** on pitcher tab |
+| **Release-height drop (`in`)** | **`+0.636 [+0.548, +0.722]`** (slope 0.63) | **Shipped** on pitcher tab |
+| **Vertical break change (`in`)** | **`+0.425 [+0.274, +0.557]`** (slope 0.55) | **Shipped** on pitcher tab |
+| Individual `xwOBA` TTO penalty | `+0.056 [−0.070, +0.178]` | **Dropped** — noise; use league FE penalty |
+| Individual `wOBA` TTO penalty | `−0.052 [−0.193, +0.099]` | **Dropped** — zero repeatability |
+
+Similarly, the 4+-pitch-arsenal TTO 3 mitigation (`−2.3 [−9.8, +6.3]` / `−8.1 [−20.1, +2.9]`) and standalone in-game `−1 mph` drop (`−1.1` / `−2.6`) both spanned zero and were excluded as standalone rules.
+
+**Trap 2 — Pitch-count confounding in pooled regression (`pc_100 = −95.2`).** Including both `TTO` and `pitch_count` (`r = 0.972`) in pooled Ridge flipped `pc_100` to **`−95.2` pts** (predicting 95 pitches outperforms 75!) because high-K aces throw more pitches per batter and survive deeper into starts. Discarded in favor of an **FE-Anchored Pull Model** that locks the unbiased 2024–2025 within-start FE TTO offsets (`+12.2 / +24.3 / +29.1`) and learns baseline pitcher/batter/platoon terms separately.
+
+**2026 Blind Backtest (`103,368` starter PAs vs. 2026 actual mean fresh reliever `xwOBA 0.309` / `wOBA 0.320`).**
+
+| Model Pull-Gain Bucket (`Starter − Avg Reliever`) | 2026 PAs | Pred `xwOBA` | Actual 2026 `xwOBA` [95% CI] | Actual vs. Reliever | Actual `wOBA` |
+| --- | --- | --- | --- | --- | --- |
+| **Strong Keep (`< −10 pts`)** | 5,729 | 0.297 | **0.274** [0.265, 0.283] | **−34.7 pts** | 0.285 |
+| Lean Keep (`−10 to 0`) | 27,243 | 0.308 | **0.299** [0.295, 0.304] | −9.6 pts | 0.308 |
+| Borderline (`0 to +10`) | 31,871 | 0.318 | **0.316** [0.312, 0.320] | +6.9 pts | 0.325 |
+| Lean Pull (`+10 to +20`) | 23,597 | 0.329 | **0.334** [0.330, 0.339] | **+25.4 pts** | 0.342 |
+| **Strong Pull (`+20 pts+`)** | 14,928 | 0.343 | **0.347** [0.342, 0.354] | **+38.5 pts** | 0.345 |
+
+Every bucket separates cleanly with zero overlapping 95% CIs (`0.274 → 0.347`, **+73 pts spread**). Even top-15% starters reach `0.329` expected `xwOBA` in TTO 3—`+19 pts` worse than an average fresh reliever (`0.310`) and `+29 pts` worse than a platoon-advantaged reliever (`0.300`). Validated physical fatigue profiles and the FE-anchored pull table are live on the Defense → Pitcher Arsenal tab. Full log: `results/tto_2026.txt`.
+
 ## Validation Summary
 
 Cases 1–9 were trained on 2024 and evaluated on 2025; Case 10 blindly tested the untouched models again on the 2026 regular season. Brackets denote 95% confidence intervals. Run values are expected opposing runs per 100 pitches (negative = pitcher-favorable).
@@ -348,6 +385,7 @@ Cases 1–9 were trained on 2024 and evaluated on 2025; Case 10 blindly tested t
 | Hierarchical Bayes (whiff) | 2025 AUC/logloss + exact Bernoulli 90% coverage | AUC **0.7928** (best single); uncal 84% → 2024 `δ²` calibrated **89%** (returning **90%**, naive 65%) | Shipped calibrated intervals (Case 8) |
 | Swing-level + random effect | Same 286 + 103 untouched hitters | Swing AUC 0.780 → 0.868 yet what-if whiff **−0.14 \[−0.24, −0.04\]**; ensemble unconfirmed on 103 | Dropped, kept F (Case 9) |
 | **2026 Blind Holdout (3 pillars)** | 2026 regular season `711,835` pitches (after aligning −13% ABS `sz_top`/`sz_bot` shift) | HB whiff AUC **0.7968** · 90% cov **87%** / swing **89%** (2024 `δ²`), Batter F `25→26` **0.39 / 0.44** (Power +5.56 vs. F +5.53), 2024 location **−2.46 vs. +2.18** (H2H −1.10) | 2-yr replication + schema guard & annual refresh evidenced (Case 10) |
+| **Starter Fatigue & TTO Pull Timing** | 2024–2025 within-start FE → 2026 blind (`103,368` PAs · 152 starters) | 2026 FE TTO 3 **+30.1 pts**; velo/arm-drop repeatability **`r = 0.66 / 0.64`** vs. individual TTO xwOBA **`r = 0.056`** (dropped); FE-anchored backtest **0.274 → 0.347** (+73 pts) | Shipped physical fade + FE pull table; dropped individual TTO & pooled pitch count (Case 11) |
 
 All failed validation scripts (`validate_release.py`, `backtest.py`, `build_swing_hier.py`) remain in the repository for full transparency.
 
