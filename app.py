@@ -359,7 +359,7 @@ def batter_tab(bid, stand):
                          "추격률": f"{gv('b_chase'):.0%}", "맞았을 때 타구 품질(xwOBA)": f"{gv('b_xwoba'):.3f}"})
         st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
         st.caption("추격률 = 존 밖 공에 배트를 낸 비율. 표본이 적은 타자는 리그 평균 쪽으로 보정된 값이에요. "
-                   "[90% 구간]은 계층 베이즈 모델의 불확실성이에요 (2024·2025) — 2025 검증에서 실제 값이 구간에 86% 들어갔어요.")
+                   "[90% 구간]은 계층 베이즈 모델의 불확실성이에요 (2024·2025, 구간 보정) — 2025 검증에서 실제 값이 구간에 89% 들어갔어요 (기존 타자 90%).")
 
 
 def pitcher_tab(pid, pname):
