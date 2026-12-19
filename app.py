@@ -464,6 +464,16 @@ def load_framing():
     with open(p, encoding="utf-8") as f:
         return json.load(f)
 
+
+@st.cache_data
+def load_tunneling():
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "tunneling_stuff.json")
+    if not os.path.exists(p):
+        return None
+    import json
+    with open(p, encoding="utf-8") as f:
+        return json.load(f)
+
 def pitcher_tab(pid, pname):
     a = ars_all[ars_all["pitcher"] == pid].sort_values("usage", ascending=False)
     st.subheader(f"{pname}의 구종 (2024)")
@@ -2070,15 +2080,180 @@ def framing_page():
             )
 
 
+# ---------------------------------------------------------------- 🔥 3D 터널링 · arm_angle · Stuff+/Location+ (사례 13)
+TUNM = "🔥 구위 · 터널링"
+
+
+def tunneling_page():
+    import plotly.express as px
+    import plotly.graph_objects as go
+
+    T = load_tunneling()
+    if T is None:
+        st.error("data/tunneling_stuff.json 이 필요해요. `python build_tunneling.py`를 먼저 실행하세요.")
+        st.stop()
+
+    cnt = T["counts"]
+    fc_rows = pd.DataFrame(T["forecast_2026"])
+    st_row = fc_rows[fc_rows["col"] == "stuff_plus_tr"].iloc[0]
+    bl_row = fc_rows[fc_rows["col"] == "stuff_fip_blend"].iloc[0]
+    fip_row = fc_rows[fc_rows["col"] == "fip_tr"].iloc[0]
+    brk = T.get("berkson_2026", {})
+
+    st.markdown(
+        '<div class="matchup-banner">'
+        '<div>'
+        f'<div class="matchup-banner-kicker">CASE 13 · 2024~2026 {cnt["train_pitches"] + cnt["test_pitches_2026"]:,}구 · 3D 물리 궤적(역산 오차 0.05in) + 블라인드 검증</div>'
+        '<div class="matchup-banner-title">🔥 3D 투구 터널링 · 팔 각도(arm_angle) · Stuff+ / Location+ 분해</div>'
+        '<div class="matchup-banner-sub">'
+        '2024+2025 데이터로만 학습한 순수 물리 구위(Stuff+), ABS 존 정합 제구(Location+), 타자 결정점(y=23.8ft) 3D 터널링을 '
+        '2026 정규시즌 71만 구와 규정 투수 235명에서 블라인드 검증했습니다.'
+        '</div></div></div>',
+        unsafe_allow_html=True,
+    )
+
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Stuff+ → 2026 xwOBA 예측", f"r = {st_row['xwoba_26']:+.3f}", f"과거 실제 FIP({fip_row['xwoba_26']:+.3f})보다 +{(st_row['xwoba_26']-fip_row['xwoba_26'])*1000:.0f}pts↑")
+    k2.metric("FIP + Stuff+ 결합 → 2026 FIP", f"r = {bl_row['fip_26']:+.3f}", f"2026 K-BB% r = {bl_row['k_bb_pct_26']:+.3f}")
+    k3.metric("Stuff+ · Location+ 역할 분담", "K% +0.628", "Location+ → BB% r = −0.657")
+    k4.metric("3D 터널 Q1 vs Q4 (이종 구종)", "−0.43점/100구", "Pitching+ 통제 후 투구 단위 유의 · 투수 예측은 중립")
+
+    t1, t2, t3 = st.tabs([
+        "🏆 2026 Stuff+ · Location+ 리더보드",
+        "🔬 2026 예측력 비교 & 버크슨 역설",
+        "🌀 3D 투구 터널링 통설 검증 (y=23.8ft)",
+    ])
+
+    def _style_fig(fig, height=400):
+        fig.update_layout(
+            height=height,
+            paper_bgcolor="#FFFFFF",
+            plot_bgcolor="#FFFFFF",
+            font=dict(family="Pretendard, Noto Sans KR, sans-serif", color="#0F172A", size=12),
+            margin=dict(l=14, r=22, t=42, b=34),
+        )
+        fig.update_xaxes(gridcolor="#F1F5F9", zerolinecolor="#CBD5E1")
+        fig.update_yaxes(gridcolor="#F1F5F9", zerolinecolor="#CBD5E1")
+        return fig
+
+    with t1:
+        dfp = pd.DataFrame(T["leaderboard_2026"])
+        c1, c2, c3 = st.columns([1.3, 1.3, 1.4])
+        min_p = c1.slider("최소 2026 투구 수", 600, 2500, 1000, 100, key="tun_minp")
+        sort_by = c2.selectbox("정렬 기준", ["stuff_plus", "loc_plus", "pitch_plus", "post_break_in"],
+                               format_func=lambda k: {"stuff_plus": "Stuff+ (순수 물리 구위)", "loc_plus": "Location+ (순수 제구)",
+                                                      "pitch_plus": "Pitching+ (통합)", "post_break_in": "터널 후반 분리량 (in)"}[k],
+                               key="tun_sort")
+        search_q = c3.text_input("투수 이름 검색", "", key="tun_q", placeholder="예: Skenes, Sale, Miller")
+
+        sub = dfp[dfp["n_pitches"] >= min_p].copy()
+        if search_q.strip():
+            sub = sub[sub["name"].str.contains(search_q.strip(), case=False, na=False)]
+        sub = sub.sort_values(sort_by, ascending=False).reset_index(drop=True)
+        sub.insert(0, "순위", np.arange(1, len(sub) + 1))
+
+        if len(sub) > 0:
+            fig_sc = px.scatter(
+                sub.head(150), x="stuff_plus", y="loc_plus",
+                color="fip_2026", color_continuous_scale="RdBu_r",
+                size="n_pitches", hover_name="name",
+                hover_data=["pitch_plus", "arm_angle", "tunnel_dist_in", "post_break_in", "fip_2026", "k_bb_2026"],
+                labels={"stuff_plus": "Stuff+ (물리 구위 · 100=평균)", "loc_plus": "Location+ (순수 제구 · 100=평균)", "fip_2026": "2026 FIP"},
+                title="2026 규정 투수 Stuff+ vs Location+ 분포 (색상 = 실제 2026 FIP · 낮을수록 파랑)",
+            )
+            fig_sc.add_vline(x=100, line_dash="dash", line_color="#94A3B8")
+            fig_sc.add_hline(y=100, line_dash="dash", line_color="#94A3B8")
+            st.plotly_chart(_style_fig(fig_sc, height=420), width="stretch")
+
+            st.dataframe(
+                sub[[
+                    "순위", "name", "n_pitches", "stuff_plus", "loc_plus", "pitch_plus",
+                    "arm_angle", "tunnel_dist_in", "post_break_in", "fip_2026", "k_bb_2026", "whiff_2026",
+                ]].rename(columns={
+                    "name": "투수", "n_pitches": "26 투구수", "stuff_plus": "Stuff+", "loc_plus": "Location+",
+                    "pitch_plus": "Pitching+", "arm_angle": "팔각도(°)", "tunnel_dist_in": "터널거리(in)",
+                    "post_break_in": "후반분리(in)", "fip_2026": "26 FIP", "k_bb_2026": "26 K-BB%", "whiff_2026": "26 헛스윙%",
+                }),
+                hide_index=True, width="stretch",
+            )
+        else:
+            st.info("조건을 만족하는 투수가 없습니다.")
+
+    with t2:
+        st.info(
+            "**핵심 발견 ① — 순수 물리 구위(`Stuff+`)가 과거 실제 성적을 이겼다**: "
+            "타구 결과·볼넷·실점을 단 한 번도 보지 않은 2024~25 `Stuff+`(팔 각도 `arm_angle` 포함)가 "
+            f"2026 실제 `xwOBA`(**`r = {st_row['xwoba_26']:+.3f}`**), `K-BB%`(**`{st_row['k_bb_pct_26']:+.3f}`**), "
+            f"헛스윙률(**`{st_row['whiff_pct_26']:+.3f}`**)에서 2년 누적 실제 `FIP`를 모두 앞섰습니다. "
+            f"과거 `FIP`와 `Stuff+`를 결합하면 2026 `FIP` 예측 상관이 **`r = {bl_row['fip_26']:+.3f}`**까지 올라갑니다."
+        )
+        show_f = fc_rows[["predictor", "fip_26", "xwoba_26", "k_bb_pct_26", "whiff_pct_26"]].rename(columns={
+            "predictor": "2024~25 예측 지표", "fip_26": "2026 FIP (r)", "xwoba_26": "2026 xwOBA (r)",
+            "k_bb_pct_26": "2026 K-BB% (r)", "whiff_pct_26": "2026 헛스윙% (r)",
+        })
+        st.dataframe(show_f, hide_index=True, width="stretch")
+
+        if brk and "targets" in brk:
+            st.warning(
+                f"**핵심 발견 ② — 버크슨 역설 (MLB 생존 선택 편향, `corr(Stuff+, Location+) = {brk['corr_stuff_loc']:+.3f}`)**: "
+                "구위가 약한 투수는 제구가 매우 좋아야만 MLB에 살아남고, 강속구 투수는 제구가 평범해도 생존합니다. "
+                "그래서 `Location+`를 단독으로만 보면 구위가 약한 투수의 대리변수가 되어 FIP와 거의 무관(`−0.047`)해 보이지만, "
+                "`Stuff+`를 통제하면 `Location+`의 진짜 독립 효과(`K-BB% +0.147 → +0.302`, `xwOBA −0.042 → −0.175`)가 드러납니다. "
+                "역할 분담도 뚜렷합니다: **`Stuff+` → 삼진(`K% +0.628`)**, **`Location+` → 볼넷 억제(`BB% −0.657`)**."
+            )
+            b_rows = []
+            lbl_m = {"fip": "FIP (낮을수록 우수)", "xwoba": "xwOBA (낮을수록 우수)", "k_bb_pct": "K-BB% (높을수록 우수)",
+                     "bb_pct": "BB% (낮을수록 우수)", "k_pct": "K% (높을수록 우수)"}
+            for k_t, v_t in brk["targets"].items():
+                b_rows.append({
+                    "2026 실제 지표": lbl_m.get(k_t, k_t),
+                    "단독 Stuff+ (r)": v_t["raw_stuff"],
+                    "단독 Location+ (r)": v_t["raw_loc"],
+                    "Stuff+ 통제 후 Location+ 편상관": v_t["partial_loc_given_stuff"],
+                })
+            st.dataframe(pd.DataFrame(b_rows), hide_index=True, width="stretch")
+
+    with t3:
+        st.info(
+            "**3D 투구 터널링 통설 검증 결과 (2026 이종 구종 연속 투구 352,118쌍)**: "
+            "타자 스윙 결정 시점(`y = 23.8 ft`)에서 직전 공과 촘촘하게 겹치는 **Q1(0~6.2in)**은 벌어진 **Q4(14.1in+)**보다 "
+            "`Pitching+`를 통제한 뒤에도 **100구당 실점을 `−0.43점` 덜 내주는 진짜 시퀀싱 효과**가 확인됐습니다. "
+            "반면 **투수 시즌 단위 예측**에서는 평균 터널 거리(`partial r = −0.004`)가 `Stuff+`·`Location+` 대비 추가 예측력이 없어 "
+            "시즌 평가 지표에서는 제외하고, **후반 분리량(`post_break_in`, 재현성 `r = 0.760`)**만 보조 특성으로 제시합니다."
+        )
+        bdf = pd.DataFrame(T["tunnel_buckets_2026"])
+        fig_tb = go.Figure(go.Bar(
+            x=bdf["quartile"] + " (" + bdf["range_in"] + ")",
+            y=bdf["rv_resid_100"],
+            error_y=dict(type="data", array=bdf["rv_resid_ci"], visible=True),
+            marker_color=["#1D4ED8", "#2563EB", "#D97706", "#DC2626"],
+            text=[f"{v:+.3f}" for v in bdf["rv_resid_100"]],
+            textposition="outside",
+        ))
+        fig_tb.add_hline(y=0, line_color="#64748B")
+        fig_tb.update_layout(
+            title="2026 이종 구종 터널 거리(y=23.8ft) 4분위별 Pitching+ 통제 후 기대실점 잔차 (/100구, 음수=투수 유리)",
+            yaxis_title="통제 후 기대실점 잔차 (점/100구)",
+        )
+        st.plotly_chart(_style_fig(fig_tb, height=370), width="stretch")
+        st.dataframe(
+            bdf[["quartile", "range_in", "n_pitches", "mean_post_break_in", "raw_whiff_pct", "rv_resid_100"]].rename(columns={
+                "quartile": "터널 구간", "range_in": "y=23.8ft 거리", "n_pitches": "투구 수",
+                "mean_post_break_in": "평균 후반 분리(in)", "raw_whiff_pct": "원시 헛스윙%", "rv_resid_100": "통제 후 RV 잔차(/100구)",
+            }),
+            hide_index=True, width="stretch",
+        )
+
+
 # ---------------------------------------------------------------- 사이드바: 메뉴 4개 → 화면 안에서 세부 화면 고르기
 MATCH, DEV = "⚾ 매치업 분석", "🛠️ 선수 개선"
 TOP_HELP = {MATCH: "투수 vs 타자 한 타석: 볼배합 · 노림수 · 게임이론 · 3D 투구 궤적",
-            DEV: "선수 한 명을 더 좋게: 투수 공 모양 · 타자 스윙 목표 · 포수 프레이밍·ABS · 비슷한 선수",
+            DEV: "선수 한 명을 더 좋게: 투수 공 모양 · 타자 스윙 목표 · 포수 프레이밍·ABS · 구위·터널링 · 비슷한 선수",
             REPM: "상대 팀과의 시리즈 대비 리포트 (PDF로 저장)",
             AIM: "궁금한 걸 물으면 위 모델들을 써서 답해 줘요 (API 키 필요)"}
 MATCH_SUB = {"🛡️ 수비 · 볼배합": "🛡️ 수비팀", "⚔️ 공격 · 노림수": "⚔️ 공격팀", "♟️ 게임이론": GAMEM,
              "🎯 투구 궤적": "🎯 투구 궤적"}
-DEV_SUB = {"🛠️ 투수": MECH, "🏏 타자": BAT, "🧤 포수 · ABS": FRAMEM, "🧬 비슷한 선수 찾기": EMBM}
+DEV_SUB = {"🛠️ 투수": MECH, "🏏 타자": BAT, "🧤 포수 · ABS": FRAMEM, "🔥 구위 · 터널링": TUNM, "🧬 비슷한 선수 찾기": EMBM}
 
 with st.sidebar:
     top = st.radio("메뉴", [MATCH, DEV, REPM, AIM], index=0, key="top_mode", label_visibility="collapsed")
@@ -2107,6 +2282,9 @@ if mode == EMBM:
     st.stop()
 if mode == FRAMEM:
     framing_page()
+    st.stop()
+if mode == TUNM:
+    tunneling_page()
     st.stop()
 if mode == GAMEM:
     game_page()

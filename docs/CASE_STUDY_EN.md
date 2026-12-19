@@ -391,6 +391,39 @@ Log-odds `τ_catcher` (`0.161`) did not vanish, yet a much sharper league-wide s
 - **Unconfirmed hypothesis**: Continuous correlation between 2024–25 framing skill and 2026 opponent challenge rate (`r = +0.118 [−0.093, +0.318]`) or `3-2` batter overturns (`r = +0.141 [−0.096, +0.366]`) leaned positive (top-third 40.1% vs. bottom-third 30.7%) but spanned zero on single-season volume, so individual targeting is not claimed as proven.
 
 **Takeaway.** Challenge-era ABS does not eliminate framing—it **halves its run ceiling (−41.7% SD) and shifts relative edge value from vertical to horizontal borders**. Shipped in the app under **Player Development → 🧤 Catcher · ABS**; full log in `results/framing_abs_2026.txt`.
+
+---
+
+## Case 13. 3D Pitch Tunneling, `arm_angle`, Stuff+/Location+ Decomposition & Berkson's Paradox (2024–2025 → 2026)
+
+**Question.** Between pure pitch physics (`Stuff+`), release `arm_angle`, pure command (`Location+`), and **3D Pitch Tunneling**, which actually predicts next-season MLB pitching performance? Trained solely on 2024–2025 (`1,394,650` pitches, `1,034,660` sequential pairs) and evaluated blindly on 2026 (`711,143` pitches, `527,630` pairs, `235` qualified pitchers) via `build_tunneling.py`.
+
+**3D Ballistic Physics Verification.** Anchoring Statcast `y0 = 50 ft` kinematics (`vx0–az`) at home plate reconstructs 3D trajectory coordinates at the batter decision/tunnel point (**`y = 23.8 ft`**, ~150 ms pre-plate) and post-tunnel separation (`post_break_in`). Back-projected release-point median error is **`0.05 in` (~1.3 mm)** in 2024–2025 (`0.99 in` in 2026).
+
+**Finding 1 — Pure physics `Stuff+` (with `arm_angle`) beat 2-year actual `FIP` and `xwOBA` on 2026 blind forecasting (`n = 235`).**
+
+| 2024–2025 Predictor | 2026 Actual `FIP` (r) | 2026 Actual `xwOBA` (r) | 2026 Actual `K-BB%` (r) | 2026 Actual `Whiff%` (r) |
+| --- | --- | --- | --- | --- |
+| Prior Actual `FIP` | +0.470 [+0.36, +0.57] | +0.451 [+0.34, +0.55] | +0.469 [+0.36, +0.57] | +0.400 [+0.28, +0.51] |
+| Prior Actual `xwOBA` | +0.421 [+0.30, +0.53] | +0.497 [+0.39, +0.60] | +0.486 [+0.37, +0.60] | +0.471 [+0.34, +0.59] |
+| `Stuff+` (no `arm_angle`) | +0.462 [+0.34, +0.57] | +0.541 [+0.44, +0.63] | +0.546 [+0.41, +0.66] | +0.562 [+0.40, +0.70] |
+| **`Stuff+` (`arm_angle` + residuals)** | **+0.471** [+0.34, +0.58] | **+0.561** [+0.46, +0.65] | **+0.551** [+0.42, +0.67] | **+0.566** [+0.40, +0.71] |
+| **`FIP + Stuff+` Blend** | **+0.542** [+0.42, +0.64] | **+0.583** [+0.48, +0.67] | **+0.588** [+0.47, +0.69] | +0.557 [+0.42, +0.68] |
+| `Location+` (standalone, count-centered) | −0.124 [−0.24, +0.00] | −0.129 [−0.25, −0.01] | −0.013 [−0.13, +0.10] | −0.219 [−0.34, −0.09] |
+| `3D Tunnel Tightness (−dist)` | −0.084 [−0.20, +0.04] | −0.084 [−0.21, +0.04] | −0.006 [−0.12, +0.11] | −0.122 [−0.25, +0.01] |
+| `Post-Tunnel Separation (+break)` | +0.081 [−0.05, +0.21] | +0.037 [−0.08, +0.15] | **+0.199** [+0.08, +0.32] | **+0.193** [+0.07, +0.31] |
+
+Without seeing a single historical hit, walk, or run, **`Stuff+`** (`r = +0.860` year-to-year stability) outperformed 2-year actual `FIP` and `xwOBA` at forecasting 2026 `xwOBA`, `K-BB%`, and `Whiff%`. Adding `arm_angle` (`r = +0.973` stability) and arm-angle-adjusted movement residuals consistently lifted 2026 whiff AUC (`0.6384 → 0.6415`, `+3.14 × 10⁻³`) and `xwOBA` forecast correlation (`+0.541 → +0.561`).
+
+**Trap & Finding 2 — Count-weight confounding & Berkson's Paradox (MLB selection collider bias) in `Location+`.**
+1. Training `Location+` on count-agnostic `rv_cn` penalized `0-2` chase balls and rewarded `3-0` center-cut strikes. Switching to count-specific demeaned run values (`rv_loc`) jumped 2026 pitch-level `R²` from `0.0488 → 0.0655`.
+2. Yet standalone pitcher `Location+` still showed near-zero/negative correlation with `FIP` (`−0.124` cross-year, `−0.047` in-year). Checking 2026 qualified pitchers (`n = 265`) revealed **`corr(Stuff+, Location+) = −0.173`**—classic **Berkson's Paradox**: soft-tossing pitchers only survive in MLB with elite command, while elite-stuff power arms (`Mason Miller: Stuff+ 126.8, Loc+ 98.4, FIP 1.16`) dominate despite average command. The two metrics divide labor cleanly—**`Stuff+` drives `K%` (`r = +0.628`)**, **`Location+` drives `BB%` (`r = −0.657`)**—and controlling for `Stuff+` multiplies `Location+`'s partial correlation **2–4×** (`K-BB% +0.147 → +0.302`, `xwOBA −0.042 → −0.175`, `FIP −0.047 → −0.152`).
+
+**Finding 3 — 3D Pitch Tunneling separates sequencing value from season-level forecasting.**
+- **Pitch-sequence execution (confirmed)**: Across `352,118` mixed-pitch 2026 pairs, tight tunnels (`Q1: 0–6.2 in` at `y = 23.8 ft`) suppressed runs by **`−0.425 runs/100 pitches`** vs. wide tunnels (`Q4: 14.1+ in`) *even after controlling for `Pitching+`* (`−0.048 ± 0.116` vs. `+0.377 ± 0.094`, >5σ; `FB → Sec`: `+0.101` vs. `+0.440`).
+- **Season-level forecasting (rejected)**: Despite strong repeatability (`r = +0.692`), pitcher-average `tunnel_dist_in` had **zero** partial correlation with 2026 `K-BB%` (`r = −0.004 [−0.143, +0.135]`) or `FIP` (`+0.036`) given `Stuff+` and `Location+`. Only post-tunnel separation (`post_break_in`, `r = +0.760` stability) showed modest secondary signal (`K-BB% r = +0.199`, partial `+0.153`).
+
+**Takeaway.** Combining prior `FIP` with `Stuff+` achieved the strongest 2026 blind forecast (`FIP r = +0.542`, `K-BB% +0.588`), while `Location+` must always be read conditional on `Stuff+` due to MLB roster selection bias. Shipped in the app under **Player Development → 🔥 Stuff & Tunneling**; full log in `results/tunneling_2026.txt`.
 ## Validation Summary
 
 Cases 1–9 were trained on 2024 and evaluated on 2025; Case 10 blindly tested the untouched models again on the 2026 regular season. Brackets denote 95% confidence intervals. Run values are expected opposing runs per 100 pitches (negative = pitcher-favorable).
@@ -416,6 +449,7 @@ Cases 1–9 were trained on 2024 and evaluated on 2025; Case 10 blindly tested t
 | **2026 Blind Holdout (3 pillars)** | 2026 regular season `711,835` pitches (after aligning −13% ABS `sz_top`/`sz_bot` shift) | HB whiff AUC **0.7968** · 90% cov **87%** / swing **89%** (2024 `δ²`), Batter F `25→26` **0.39 / 0.44** (Power +5.56 vs. F +5.53), 2024 location **−2.46 vs. +2.18** (H2H −1.10) | 2-yr replication + schema guard & annual refresh evidenced (Case 10) |
 | **Starter Fatigue & TTO Pull Timing** | 2024–2025 within-start FE → 2026 blind (`103,368` PAs · 152 starters) | 2026 FE TTO 3 **+30.1 pts**; velo/arm-drop repeatability **`r = 0.66 / 0.64`** vs. individual TTO xwOBA **`r = 0.056`** (dropped); FE-anchored backtest **0.274 → 0.347** (+73 pts) | Shipped physical fade + FE pull table; dropped individual TTO & pooled pitch count (Case 11) |
 | **Catcher Framing & 2026 ABS Shift** | 1.05M taken pitches (2024–2026) HB + `3-2` uncensored challenges (`n = 989`) | Qualified Runs SD **−41.7%** (`5.42/4.19→2.80`), `τ_game` **−14.7%**, vertical `τ` **−24–26%** vs. horizontal intact, `24–25→26` **`r = 0.46`** (slope 0.56); `3-2` Def 43.9% vs. Off 38.4% | Shipped Catcher·ABS view; held back individual challenge-targeting claim (`r=0.12`, CI spans 0) (Case 12) |
+| **3D Tunneling, `arm_angle`, Stuff+/Location+** | 2024–25 1.39M pitches → 2026 blind 711k pitches · 235 pitchers (`y=23.8ft` physics err `0.05in`) | **`Stuff+` 26 xwOBA `r=+0.561`** (beats prior FIP `+0.451`), **`FIP+Stuff+` `r=+0.542`/`+0.588`**; Berkson's Paradox (`corr −0.173`, `Loc+`→`BB% −0.657`, partial `K-BB% +0.302`); tight vs. wide tunnel **−0.43 RV/100** (null pitcher forecast) | Shipped Stuff+/Loc+/Tunneling view; dropped avg tunnel dist from pitcher forecasting (Case 13) |
 
 All failed validation scripts (`validate_release.py`, `backtest.py`, `build_swing_hier.py`) remain in the repository for full transparency.
 
