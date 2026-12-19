@@ -1,3 +1,5 @@
+**Language:** **한국어** | [English](README_EN.md)
+
 # ⚾ Baseball AI: 검증으로 다듬은 볼배합·선수 개선 시스템
 
 > MLB Statcast 2시즌(약 140만 구)으로 만든 볼배합 추천, 투수·타자 개선, 게임이론 분석 도구.

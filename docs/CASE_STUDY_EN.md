@@ -1,0 +1,355 @@
+**Language:** [한국어](CASE_STUDY.md) | **English**
+
+# Baseball AI — Validation & Problem-Solving Case Studies
+
+[← Back to README](../README_EN.md)
+
+Dec 19, 2026
+
+## Project Overview
+
+Built an end-to-end baseball decision-support system for pitch sequencing, pitcher/batter development, game-theoretic pitch mixing, and automated scouting reports using two seasons of MLB Statcast data (2024–2025, ~1.4M pitches). Every model and prescriptive rule was evaluated out-of-sample on the following season; components that failed validation were redesigned or removed.
+
+- **Goal**: Build a practical decision-support workflow similar to MLB/KBO club analytics platforms (e.g., Hanwha HITS) that coaches and players can use directly.
+- **Data**: Pitch-level Statcast data (velocity, spin, movement, location, outcomes) and bat-tracking kinematics (bat speed, attack angle, contact point). OpenBiomechanics motion capture was referenced only for local prototyping visualization and excluded from this repository due to its license restriction on pro club personnel.
+- **Deliverable**: A 4-menu Streamlit web app—Matchup Analysis (Defense/Sequencing, Offense/Approach, Game Theory, 3D Pitch Trajectory), Player Development (Pitcher, Batter, Player Similarity via deep-learning embeddings), Series Scouting Report, and AI Analyst (Claude tool use) ([Live Demo](https://baseball-ai-cho.streamlit.app)).
+
+Four validation principles govern every decision:
+
+1. **Strict Temporal Ordering**: Train on 2024, evaluate on 2025. Hyperparameters and calibration constants are chosen strictly inside 2024.
+2. **Natural Experiments**: Any prescriptive recommendation ("change X to improve Y") is tested against players who actually changed X between 2024 and 2025.
+3. **Explicit Uncertainty**: Player-clustered bootstrap 95% confidence intervals and measurement-noise ceilings are reported alongside headline figures.
+4. **Discard What Fails**: Features without out-of-sample predictive power are redesigned or removed from the app, while retaining their failure logs.
+
+Cases 1–9 below document the exact moments where models failed, how those failures were diagnosed, and how the system was revised.
+
+![System Architecture](images/architecture.png)
+
+The out-of-sample validation gate sits at the center of the architecture. Cases 1–3 show how features rejected at that gate were rebuilt.
+
+## Case 1. Why Pitcher Release-Point Recommendations Failed
+
+Recommending release-height or extension changes to boost whiffs failed completely when tested on 365 pitcher×pitch-type cases who actually shifted their release point year-over-year (**r = −0.06**). The model had mistaken cross-pitcher correlation for within-pitcher causality, so the development workflow was rebuilt around **pitch-shape targets** (**r = 0.28–0.29**).
+
+**Question.** If a pitcher raises their release height or increases extension, will they generate more whiffs?
+
+**Initial approach.** Take the pitcher's actual 2024 pitches, perturb only the release-point inputs, and re-score them through the swing/whiff model. For Paul Skenes, this produced: "raise release height +15 cm, higher arm slot → splitter whiff +2.1%p."
+
+**Suspicion.** Raising release height reduces splitter drop, yet the model predicted *more* whiffs. The model was reacting to the raw release-height coordinate itself.
+
+**Validation.** Collected 365 pitcher×pitch-type pairs that shifted release height, side, or extension by ≥8 cm (0.25 ft) between 2024 and 2025. Compared whiff-rate changes predicted using 2024 data alone against actual 2025 changes (adjusted for pitch-type league trends). Because single-season SwStr% carries ±2.6%p sampling noise, even an oracle predictor has an approximate correlation ceiling (noise ceiling) of **r ≈ 0.56**.
+
+| Prediction Method | Correlation with Actual 2025 Change |
+| --- | --- |
+| Perturb release point directly (initial method) | −0.06 (fastballs −0.17) |
+| Release point → learned movement shift → whiff | +0.06 |
+| Actual observed pitch-shape change (movement + velo) only | +0.28 (fastballs +0.39) |
+
+**Root cause.** The swing model learned a cross-sectional association ("pitchers who naturally throw from higher slots happen to miss more bats"), not a causal effect of altering release height. By contrast, sensitivity to pitch-shape changes validated cleanly with realistic calibration (actual ≈ 1.3× predicted).
+
+**What changed.** Replaced the primary recommendation with **pitch-shape targets** (e.g., Skenes four-seam IVB +10 cm → whiff +4.2%p). Release-point what-if was demoted to a reference view computed strictly through the chain `release → movement shift → whiff`.
+
+**Follow-up check.** The learned `release → movement` model got the direction right but explained only part of actual movement shifts (predicted 0.48 in vs. actual 1.22 in). Fitting pitcher-specific `release → movement` relationships did not beat the league-wide model (correlation diff −0.002), so personalization was kept informational only.
+
+**Takeaway.** Observational what-if curves only prove that a model is sensitive to a feature—never bring a prescriptive change to a coach until it is checked against players who actually made that change.
+
+## Case 2. When the Batter Swing Model Memorized Players
+
+The initial batter swing model looked strong on validation correlation, yet recommended "keep your exact current swing" for elite hitters regardless of perturbation—the trees were using season-average swing metrics as a player ID. Separating pitch context from a low-parameter smooth swing-style equation fixed what-if behavior at a modest accuracy trade-off.
+
+**Question.** How do whiff rate and contact quality respond to changes in bat speed, attack angle, and contact point?
+
+**Initial approach.** Fed pitch features plus each batter's season-average bat-tracking metrics into LightGBM. Validated on 286 hitters (≥300 swings in both 2024 and 2025) who changed swings year-over-year: whiff correlation **0.40**, contact quality **0.59**.
+
+**Anomaly.** For Aaron Judge and Shohei Ohtani, perturbing *any* swing parameter in *any* direction predicted worse outcomes. Season averages are nearly unique per batter, so the tree model identified individual hitters and memorized their outcomes; moving away from their training point turned them into "a different, worse hitter."
+
+**Confirmation.** When tested on out-of-sample batters unseen during training, only 1 of 60 hitters had "current swing = optimal." The issue was not global predictive accuracy—it was local sensitivity around memorized training points.
+
+**What changed.** Delegated pitch context (pitch type, location, count) to a pitch-only LightGBM offset, and modeled batter swing style with a smooth parametric equation of a few dozen coefficients (linear, quadratic, location interactions, and swing-metric cross terms such as `bat_speed × attack_angle`). Too few degrees of freedom to memorize individuals.
+
+| Model | Whiff (r) | Contact Quality (r) | Per-Swing xwOBA (r) | Usable for What-If |
+| --- | --- | --- | --- | --- |
+| Initial (GBM with season averages) | 0.40 | 0.59 | 0.32 | No (memorizes players) |
+| Redesigned (Pitch GBM + smooth style equation) | 0.42 | 0.48 | 0.26 | Yes |
+
+Numbers are correlations between predicted and actual 2024→2025 changes across 286 hitters. We deliberately traded some contact-quality correlation to get a well-behaved what-if surface; calibration slope was also well-aligned (actual ≈ 0.8–1.1× predicted).
+
+**Takeaway.** Predictive accuracy and counterfactual reliability are distinct goals. Features that act as player IDs boost prediction while breaking what-if analysis.
+
+## Case 3. Should a Contact Hitter Really Swing More Upward?
+
+The model told contact hitter Steven Kwan to raise his attack angle. Baseball intuition raised a red flag; stratifying actual 2024→2025 movers by bat speed showed that contact hitters gain virtually nothing per swing by swinging more upward. Adding archetype-specific rules and a "negligible gain" gate changed Kwan's recommendation to "maintain current style."
+
+**Trigger.** Kwan sits near the bottom of MLB in bat speed (63.9 mph) and bottom 3% in attack angle, yet the model recommended `+4°` attack angle for a predicted gain of `+1.8` xwOBA points per swing.
+
+**Empirical check.** Split the 286 hitters who changed attack angle between 2024 and 2025 into bat-speed tertiles. Actual outcome change per `+1°` attack angle:
+
+| Batter Archetype | Whiff Rate | Contact Quality (xwOBA pts) | Overall Per-Swing xwOBA |
+| --- | --- | --- | --- |
+| Contact (slow bat) | +0.7%p | +5 | +0.4 (95% CI −1.4 to +1.9) |
+| Balanced | +1.2%p | +2 | −2.3 |
+| Power (fast bat) | +0.7%p | +12 | +1.6 |
+
+For contact hitters, added whiffs cancel out the modest contact-quality gain, leaving net per-swing value near zero. Power hitters gain more than twice as much contact quality per degree—bat speed is required to turn loft into extra-base damage.
+
+**Why the model missed it.**
+
+1. Displayed tiny gains sitting well inside noise bounds as actionable recommendations.
+2. Assumed attack-angle payoff was mostly uniform across bat speeds ("slow bat + loft = weak fly balls" was underweighted).
+3. Extreme outliers like Kwan have sparse neighborhood support.
+
+**What changed.**
+
+1. **Archetype-specific objectives**: Contact hitters optimize contact quality without increasing whiffs; power hitters allow up to +1.5%p whiff trade-off for contact quality.
+2. **Swing cross-terms**: Added explicit `bat_speed × attack_angle` interactions. The model now captures the direction for power hitters but still underestimates magnitude (+5 vs. actual +12), so archetype rules remain alongside it.
+3. **"Negligible difference" gate**: Any gain smaller than one-third of natural year-to-year batter SD (per-swing 16.8 pts, contact quality 38.6 pts, whiff 3.3%p) displays as "maintain current style."
+4. **Coupled contact point**: Moving contact point 1 inch further out front shifts attack angle by `+0.52°` and attack direction `0.98°` more pull-side (estimated from actual year-to-year hitter shifts), replacing independent sliders with coupled mechanics.
+
+**Result.** Kwan's recommendation became "maintain current style (negligible difference)." Catching the ball out front increases loft and pull angle, which leaves no meaningful net benefit for a contact profile.
+
+**Takeaway.** When a model conflicts with baseball domain knowledge, one of them is wrong—test which one in the data, then fix the model. Caveat: swing metrics and outcomes are measured contemporaneously within each season, so this check does not establish strict causality.
+
+## Case 4. Game Theory — Do Hitters Anticipate, and Do MLB Pitchers Play Minimax?
+
+Hitters whiff less often on predictable pitches in both seasons, and MLB pitchers as a whole play remarkably close to minimax equilibrium. The sole systematic departure replicating across both 2024 and 2025 is **0-2 offspeed**, which beats fastballs by **0.74–1.07 runs per 100 pitches**.
+
+**Background.** Location recommendations validated cleanly on 2025 data, but pitch-type *rankings* ("which pitch is #1") did not. Hypothesis: throwing only the single best pitch lets hitters sit on it.
+
+**Stage 1: Do hitters actually anticipate?** Measured how batter outcomes deviate from model expectations when a pitcher throws a pitch type 10%p more often than usual in a given count (strictly within the same pitcher × pitch type).
+
+| Season | Swing Rate | Whiff Rate (given swing) | Run Value (per 100 pitches) |
+| --- | --- | --- | --- |
+| 2025 | +0.04%p \[−0.10, +0.16\] | −0.15%p \[−0.30, −0.00\] | −0.25 \[−0.32, −0.17\] |
+| 2024 | +0.34%p \[+0.21, +0.48\] | −0.38%p \[−0.51, −0.23\] | −0.18 \[−0.25, −0.10\] |
+
+Whiff rate drops in both seasons—when hitters expect a pitch, they make more contact. Run value appears to *improve* with higher usage due to selection bias (pitchers lean on pitches that work in that count). Because observational data cannot cleanly separate anticipation from pitcher selection, this limitation is documented explicitly.
+
+**Stage 2: Inverse game theory for anticipation strength (β).** Modeled expected run value as `model_RV + β × (usage − baseline_usage)` and solved the mixed-strategy equilibrium (equalizing marginal value across active pitches). Fitting ~4,200 MLB pitcher×count cells yielded **β = 20** (cross-entropy **1.33** vs. **3.70** for pure "best pitch only"). However, static baseline usage achieves **1.30**, indicating the simple single-β form does not capture every count-specific adjustment.
+
+**Stage 3: Minimax audit.** Under minimax indifference, all pitch groups used in the same situation should yield equal expected run value. Tested within pitcher × count × handedness fixed effects (~470 pitchers with ≥500 pitches, ~620k pitches/season):
+
+- **League-wide**: Gaps across pitch groups are tiny (0.1–0.3 runs/100)—close to equilibrium. Unlike 2000s studies finding fastball overuse (Kovash & Levitt, 2009), breaking balls now surrender slightly more runs than fastballs.
+- **0-2 offspeed**: Changeups/splitters beat fastballs by **−0.74** (2024) and **−1.07** (2025) runs/100 pitches—the *only* count×group cell whose 95% CI excludes zero in both seasons (0-2 fastball share remains ~43%).
+- **Pitcher-level variation**: Year-over-year correlation of pitcher-specific gaps is only **0.11** (mostly noise), though pitchers whose fastballs underperformed in 2024 trimmed fastball usage slightly in 2025 (**r = 0.14**), consistent with gradual equilibrium adjustment.
+
+![Offspeed minus Fastball RV by Count](images/offspeed_by_count.png)
+
+*`minimax.pkl` (`build_minimax.py`) · MLB 2024–2025, ≥500-pitch pitchers, pitcher-clustered bootstrap*
+
+Most counts cluster near zero, while hitter's counts (3-1) favor fastballs. Only 0-2 shifts decisively toward offspeed across two consecutive seasons.
+
+**Shipped in the app.** `⚾ Matchup Analysis → ♟️ Game Theory` outputs count-specific mixed strategies (e.g., Skenes vs. Judge 1-1: four-seam 39% → 29%, changeup 5% → 11%; model expected RV/100: greedy +13.78, baseline +1.92, mixed +1.49). Because no randomized pitch-calling experiment exists to causally verify the mix payoff, it is presented transparently as a decision-support tool.
+
+**Takeaway.** Game theory is not about picking the single best pitch—it is about choosing ratios that deny hitters a predictable look. Always check observational signals for selection effects.
+
+## Case 5. Player Embeddings — Learning Representations Instead of Handcrafted Summaries
+
+A multi-task neural network learning 16-dimensional batter and pitcher embeddings edged out the LightGBM + handcrafted-profile model on 2025 out-of-sample data, and averaging the two performed best overall. As expected, rookies without prior-season pitches see no embedding gain.
+
+**Background.** Handcrafted batter summaries (overall whiff%, chase%, etc.) miss fine-grained tendencies such as vulnerability specifically to elevated four-seamers.
+
+**Method.** Trained a multi-task PyTorch network (exported to pure NumPy for lightweight deployment) taking pitch context plus 16-dim batter/pitcher embeddings and element-wise pitch×player interactions, jointly predicting swing, whiff, run value, and contact quality. L2 regularization on embeddings acts as empirical-Bayes shrinkage for low-sample players. Trained on 2024, evaluated on ~710k 2025 pitches:
+
+| Model | Swing AUC | Whiff AUC |
+| --- | --- | --- |
+| LightGBM + handcrafted profile (baseline) | 0.874 | 0.787 |
+| Neural Net, embeddings disabled (ablation) | 0.865 | 0.775 |
+| Neural Net + 16-dim embeddings | 0.877 | 0.792 |
+| Ensemble average (LGBM + NN) | **0.880** | **0.797** |
+
+- **Ablation proof**: Disabling embeddings inside the exact same network drops whiff AUC from 0.792 → 0.775.
+- **Complementary signals**: Averaging beats both individual models.
+- **Cold-start boundary**: For 2025 rookies (0 pitches in 2024), both models tie (swing AUC 0.867 vs. 0.867); the largest embedding gain appears in the 500–1,500 pitch bucket (whiff AUC 0.788 → 0.796).
+
+**Baseball interpretability.** Cosine nearest neighbors in embedding space recover recognizable player archetypes without ever feeding batting average or scouting labels:
+
+- **Steven Kwan** → Tyler Freeman, Miguel Rojas, Nico Hoerner, Jung Hoo Lee, Justin Turner (contact profiles)
+- **Aaron Judge** → Teoscar Hernández, Giancarlo Stanton, James Wood (power profiles)
+
+`🛠️ Player Development → 🧬 Player Similarity` visualizes the 2D PCA player map and nearest neighbors, useful for comps on limited-sample hitters.
+
+**Extra gate before shipping into pitch recommendations.** AUC evaluates swing/whiff probabilities, whereas pitch-target rankings depend on run-value predictions:
+
+- **Swing/whiff probabilities**: Confirmed identical gain using deployed model files (whiff AUC 0.787 → 0.797) → **adopted** for displayed probabilities on recommendation cards.
+- **Run-value location ranking**: Tested head-to-head on 8,000 2025 pitches where LightGBM and the NN blend disagreed on target location (23–62% of pitches across weights 25–100%). No significant difference in actual outcomes (50% weight: **+0.13 [−1.30, +1.59]**). Distance-to-target slope was slightly steeper (+0.50 [+0.02, +0.98] per ft), but tested across 5 candidate weights → **held back**; kept LightGBM for location ranking.
+- **Bonus audit catch**: Discovered the original location backtest had run against an earlier matchup model checkpoint; re-running on the current model confirmed the same conclusion.
+
+**Takeaway.** Deep learning rarely beats strong gradient boosting as a generic replacement; it wins when given a clear structural job (learning latent player representations) verified via a clean ablation control.
+
+## Case 6. Scouting Report — Shipping Only Validated Outputs in Coach Language
+
+Automatically generates a 1-page-per-batter A4 series scouting packet for an opposing 9-man lineup × 3 starters. Every section was gated by validation evidence, and an initial "throw it middle-middle" artifact was diagnosed quantitatively and translated into coach-ready guidance.
+
+![Scouting Report — Juan Soto Page](images/scouting_soto.png)
+
+**Structure.** Per hitter: 5×5 hot/cold zone, pitch-group whiff (with calibrated 90% interval), chase, and xwOBA vs. league average, embedding comps, count × starter attack plan, and defensive alignment. Opposing lineup uses the team's most frequent 2024 starting lineup by batting order slot; our rotation uses the top 3 starters by starts.
+
+**Evidence-gated design choices.**
+
+- Location targets validated → shown per pitch type.
+- Pitch-type rankings did not validate → replaced with game-theoretic pitch mixes (Case 4, β = 20).
+- Swing/whiff probabilities use the LGBM + NN ensemble (Case 5).
+- Defensive tips rely on observed spray distributions rather than modeled shift names, whose isolated effect was small.
+
+**Problem.** In the first draft (Pirates starters vs. Yankees), nearly half of recommended targets—and almost 100% in 2-0 and full counts—were "middle-middle." The optimizer wasn't wrong mathematically: under 0.5 ft command scatter in hitter's counts, nibbling an edge risks a walk more than throwing over the plate hurts. Yet "throw it down the middle to Juan Soto" is unusable in a dugout.
+
+**Quantifying the flatness.** Computing the expected run-value gap between the optimal middle target and the best edge target revealed a median difference of just **0.12 runs/100 pitches**—tiny relative to backtest uncertainty (±1.4). The real answer wasn't "middle is uniquely best"; it was "the surface inside the zone is nearly flat."
+
+**Fix.** Whenever the middle-vs-edge gap is `< 0.3` runs/100, display the best edge target marked with `≈` (indifferent); when `≥ 0.3`, display "attack the zone ※" alongside the edge alternative and its explicit run cost (`+0.8`, etc.). Middle-middle callouts fell from **56% → 10%**, and layout was compressed from 3 pages to 1 A4 page per hitter via a count × starter matrix.
+
+**Takeaway.** A model's raw `argmin` is not always a coachable instruction. When an objective surface is flat near its minimum, communicating that flatness quantitatively is part of the analyst's job.
+
+## Case 7. Pitcher-Specific Command Error — Measurable Signal, Unchanged Decisions
+
+Estimated pitcher-specific command scatter using single-intent fastball counts. The metric is year-to-year stable and predicts next-season walk rate, yet plugging it into location optimization yielded no backtest gain—so it is displayed as pitcher context only.
+
+**Background.** Case 6's middle-middle issue assumed every pitcher shares the same 0.5 ft command scatter. Intuitively, elite command pitchers should get more edge targets.
+
+**Challenge.** Public Statcast lacks catcher target coordinates, so observed pitch spread mixes intentional location changes with true execution error.
+
+**Method.** Isolated single-intent counts (`3-0`, `3-1`, `2-0` fastballs where intent is overwhelmingly "throw a strike"). Computed mean horizontal/vertical scatter around each pitcher × batter-handedness mean location, applying empirical-Bayes shrinkage toward league average (~560 pitchers, median 45 pitches).
+
+| Validation Check | Result |
+| --- | --- |
+| League-average command scatter | 0.69 ft (larger than assumed 0.5 ft; treated as an upper bound due to residual intent mix) |
+| True between-pitcher SD | 0.06 ft |
+| 2024 → 2025 stability | **r = 0.33 \[0.23, 0.43\]** (real pitcher trait, not pure noise) |
+| 2024 command → 2025 BB% | **r = 0.37 \[0.28, 0.46\]** (prior BB% → 2025 BB% is 0.54) |
+| Incremental value given 2024 BB% | Standardized coef **+0.10 \[−0.03, +0.22\]** (small) |
+
+Face validity checks out: tightest scatter includes Steven Matz, Jameson Taillon, and Jacob deGrom; widest includes Aroldis Chapman and Joe Boyle.
+
+**Head-to-head backtest (8,000 2025 pitches).** Recomputed location targets under three command assumptions and compared outcomes strictly on pitches where targets changed:
+
+| Comparison | Pitches with Different Target | Actual Outcome Diff (New − Current, RV/100) |
+| --- | --- | --- |
+| League mean 0.69 vs. current 0.50 | 3,444 | −1.17 \[−2.71, +0.33\] |
+| Pitcher-specific vs. league mean 0.69 | 462 | +1.59 \[−2.15, +5.64\] |
+
+**Decision.**
+
+- Keep pitcher-specific command out of the location optimizer: true pitcher spread (0.06 ft) is tiny relative to the mean (0.69 ft), changing only 462 targets with no gain.
+- Keep league default at 0.50 ft: 0.69 ft includes residual intent variation, and its CI crosses zero.
+- Display "Estimated Command Error" on scouting reports and the app's pitcher tab as validated contextual info.
+
+**Takeaway.** A *measurable* trait (`r = 0.33`) is not automatically a *decision-changing* input. Every new feature must prove not just signal, but downstream decision lift.
+
+## Case 8. Hierarchical Bayes — Honesty Over Accuracy, Plus 2024 Residual Calibration
+
+Jointly estimated batter, pitcher, and batter×pitch-group random effects in a single hierarchical model. It achieved the best single-model whiff prediction, and more importantly produced honest uncertainty intervals: after diagnosing why initial coverage was narrow and calibrating **strictly inside 2024**, **89%** of 2025 actuals (**90%** for returning batters) fell inside the 90% interval (vs. **65%** for point estimates with sampling error alone).
+
+**Background.** Previously, batter profiles were shrunk toward league average using hand-tuned pseudocounts before entering LightGBM, providing no uncertainty bounds on whether a batter's slider whiff rate truly differed from league average.
+
+**Model.** `logit P(whiff) = pitch-only GBM offset (2-fold OOF) + batter u_b + pitcher v_p + batter×group w_bg`, with variance components `(τ_u², τ_v², τ_w²)` estimated from data via Laplace approximation + EM. Estimated standard deviations (logit scale) are **batter 0.38**, **batter×group 0.22**, and **pitcher 0.15**—confirming whiff rates are driven more by the hitter than the pitcher.
+
+| Whiff (2024 Train → 2025 Holdout) | AUC | Logloss | Rookie Logloss |
+| --- | --- | --- | --- |
+| Pitch features only | 0.7813 | 0.4340 | 0.4484 |
+| LightGBM + handcrafted profile (baseline) | 0.7873 | 0.4285 | 0.4513 |
+| Neural Net + embeddings | 0.7918 | 0.4264 | 0.4576 |
+| **Hierarchical Bayes** | **0.7928** | **0.4249** | **0.4474** |
+| Hierarchical + NN ensemble | 0.7977 | 0.4204 | 0.4474 |
+
+For swing prediction, Hierarchical Bayes trailed LightGBM+profile slightly (AUC 0.8721 vs. 0.8737).
+
+**Are the intervals honest? Diagnosis & 2024-only calibration.** Initial validation showed 86% coverage on 90% intervals (slightly overconfident). Diagnosing coverage by sample size uncovered two distinct root causes:
+
+1. **Coarse binomial sampling approximation**: The original simulator collapsed pitch-by-pitch whiff probabilities into a single group mean `Binomial(n, p̄)`, overstating small-sample variance by ~24% (whiff) to ~64% (swing) and masking severe under-coverage among high-volume batters (`n ≥ 200`). Switching to exact **pitch-level Bernoulli** draws revealed true uncalibrated coverage of **84%** (whiff) and **78%** (swing).
+2. **Shrinkage-biased drift estimation**: The original `drift` step compared already-shrunk posterior means across 2024 halves, biasing the variance difference toward zero (`0.0000` for whiff). Replacing it with a **Paule-Mandel residual variance estimator** on **2024 first-half train → second-half test** (solving for additive logit variance `δ²` such that mean squared standardized residual equals 1—never touching 2025) yielded **whiff `δ² = 0.0239` (SD 0.155)** and **swing `δ² = 0.0282` (SD 0.168)**.
+
+Out-of-sample 2025 coverage across 1,369 batter×group cells (≥50 swings in 2025, exact pitch-level Bernoulli):
+
+| Whiff 90% Interval (2025 Holdout) | Overall | Returning Batters | Rookies | Median Width |
+| --- | --- | --- | --- | --- |
+| Point estimate + sampling error only | 65% | 67% | 51% | — |
+| Hierarchical Bayes (uncalibrated) | 84% | 84% | 85% | 13.8%p |
+| **Hierarchical Bayes (2024 `δ²` calibrated)** | **89%** | **90%** | **85%** | **15.6%p** |
+
+Widening median interval width by just **+1.8%p** lifted returning-batter coverage from **84% → 90%**. Swing 90% coverage improved identically from **78% → 89%** (rookies **92%**, without blowing up prior intervals). Unseen rookies naturally receive wider intervals (~25%p), though rookie whiff coverage remains slightly narrow at 85%.
+
+**Definition bug caught during rollout.** Initially, displayed rates were evaluated on "league-average pitches," which showed Juan Soto's breaking-ball whiff at 37%—contradicting his actual 23% stat line because Soto only swings at hittable pitches. Switched the display definition to "pitches this batter actually swung at" (post-calibration **25% [21–30]**), matching the validated definition.
+
+**Decision.** Kept out of the main pitch-ranking blend (ensemble AUC lift was tiny: 0.7969 → 0.7977). Deployed calibrated `[90% intervals]` on scouting reports and the app's batter tab; scouting report "Key Takeaways" surface only traits whose interval lies completely outside league average.
+
+**Takeaway.** Honest intervals enable a clean rule: *only speak when you're sure.* When coverage falls short of target, diagnose residuals by sample size to fix the statistical cause strictly in-sample (2024) so calibration holds out-of-sample (2025).
+
+## Case 9. Retraining on Individual Swings — Higher Accuracy, Worse What-If
+
+In Case 2, preventing player memorization cost contact-quality correlation (0.59 → 0.48). We tested whether training on individual swing measurements plus a batter random effect could recover that correlation. Swing-level accuracy surged, yet what-if prediction got *worse*—so the app was left unchanged.
+
+**Idea.** Even the same hitter varies bat speed and attack angle swing-to-swing (~270k 2024 swings). Using a pitch-context GBM offset, a batter random intercept `u_b` (Case 8 style) to absorb baseline hitter talent, and per-swing smooth features forces swing coefficients to learn from *within-batter* variation—preventing player memorization. Check/defensive swings (bottom 10% of each batter's bat speed) were excluded.
+
+**Result.** Validated on the exact same 286 movers as Case 2 (correlation between predicted and actual 2024→2025 changes):
+
+| Model | Whiff (r) | Contact Quality (r) | Per-Swing xwOBA (r) | 2025 Swing-Level Whiff AUC |
+| --- | --- | --- | --- | --- |
+| B Initial (season avg in GBM, memorizes players) | 0.40 | 0.59 | 0.32 | 0.781 |
+| **F Deployed app (smooth style equation)** | **0.42** | **0.48** | **0.26** | **0.780** |
+| G Swing-level + batter random effect | 0.28 | 0.46 | 0.20 | 0.868 |
+| H Style equation + within-batter deviation + random effect | 0.43 | 0.48 | 0.28 | 0.796 |
+
+**The trap.** Model G boosted swing-level whiff AUC from **0.780 → 0.868**, yet performed significantly *worse* on what-if changes (whiff correlation diff **−0.14 [−0.24, −0.04]**, slope **0.33**—overstating changes ~3×). Two causes explain it:
+
+- **Outcome leakage in per-swing kinematics**: A single swing's measured speed, attack angle, and contact point already partially reflect whether the hitter was fooled or late on that pitch, inflating per-swing AUC.
+- **Within-swing timing ≠ seasonal mechanical change**: Swing-to-swing variance mostly reflects pitch-by-pitch timing adjustments rather than an intentional offseason swing overhaul.
+
+Removing the random effect (`G0`) behaved nearly identically (0.30 / 0.47 / 0.25), confirming the culprit was swing-level features themselves.
+
+**Ensemble check & selection-bias guard.** Blending F with Case 2's large-leaf GBM (`E`, ≥6,000 swings/leaf) lifted the 286-hitter validation to 0.48 / 0.58 / 0.34 (contact quality **+0.10 [+0.04, +0.15]** over F). Because 5 candidate models were compared on those same 286 hitters, we ran a clean check on **103 untouched hitters** (≥120 swings both seasons, <300 in at least one): whiff **−0.05**, contact quality **+0.08 [−0.00, +0.17]**, per-swing **+0.01**—inconclusive.
+
+**Decision.** Keep F in production, discard G, and flag the F+E contact-quality blend for re-evaluation once 2026 data arrives. All models still understate attack-angle payoff for power hitters (actual +11.8 vs. modeled +2 to +6), left as an open limitation.
+
+**Takeaway.** Whenever accuracy jumps suspiciously high, suspect target leakage in the inputs first. Whenever selecting among multiple candidates, verify the winner on an untouched group. Full log: `results/swing_hier_2025.txt`.
+
+## Validation Summary
+
+All checks trained on 2024 and evaluated on 2025. Brackets denote 95% confidence intervals. Run values are expected opposing runs per 100 pitches (negative = pitcher-favorable).
+
+| Component | Validation Design | 2025 Out-of-Sample Result | Decision |
+| --- | --- | --- | --- |
+| Pitch location recommendation | RV by distance to target, pitcher/count adjusted | Within 0.5 ft **−2.58**, >1.5 ft **+2.27**; deviating toward target vs. habit: **−4.27 \[−7.10, −1.57\]** | Shipped |
+| Pitch-type ranking | RV by recommended pitch rank | #1 −0.18 vs. #3+ +0.36 (overlapping CIs) | Dropped → game-theory mix (Case 4) |
+| High fastball vs. fly-ball hitters | 2025 2nd half, fly-ball vs. ground-ball hitters | Both profiles favor high fastballs (−0.56, −0.44); interaction **−0.12 \[−0.68, +0.47\]** | Rejected profile-specific claim |
+| Release point → whiff | 365 release-shift cases (noise ceiling 0.56) | **r = −0.06** | Dropped (Case 1) |
+| Pitch shape → whiff | Same 365 cases | **r = 0.28–0.29**, slope 1.2–1.4 (unexaggerated) | Shipped → pitch-shape targets |
+| Personalized release → movement | 1,143 cases, league vs. pitcher-specific | 0.045 vs. 0.049 (both near zero) | Context only, no personalization |
+| Batter swing model | 286 swing-change hitters | B (0.39 / 0.59) memorized players → F (**0.42 / 0.48**, slopes 0.78 · 1.09) | Shipped F (Case 2) |
+| Raising attack angle | Bat-speed tertiles | Power contact quality **+11.8/° \[7.9, 16.1\]**; Contact per-swing **+0.4 \[−1.4, +1.9\]** | Archetype rules (Case 3) |
+| Player embeddings | ~710k 2025 pitches, AUC | Whiff 0.787 → 0.792 (ensemble **0.797**); ablation 0.775 | Shipped for map & probabilities (Case 5) |
+| Ensemble RV location ranking | Head-to-head on disagreement pitches | Weights 25–100% all null (50%: **+0.13 \[−1.30, +1.59\]**) | Held back, kept LGBM (Case 5) |
+| Batter anticipation | +10%p count usage shift | Whiff drops both seasons; RV confounded by selection | Partial evidence, caveat noted |
+| Minimax equilibrium | Pitcher×count×hand FE, two seasons | Near equilibrium overall; **0-2 offspeed** replicates; pitcher r = 0.11 | League finding only (Case 4) |
+| Pitcher command error | 3-ball/2-0 fastball scatter | 2024→2025 **r = 0.33**; 2025 BB% **r = 0.37** | Pitcher context only (Case 7) |
+| Command scatter in optimizer | 0.5 vs. 0.69 vs. pitcher-specific backtest | 0.69: −1.17 \[−2.71, +0.33\]; pitcher-specific: +1.59 \[−2.15, +5.64\] | Kept 0.50 ft default (Case 7) |
+| Hierarchical Bayes (whiff) | 2025 AUC/logloss + exact Bernoulli 90% coverage | AUC **0.7928** (best single); uncal 84% → 2024 `δ²` calibrated **89%** (returning **90%**, naive 65%) | Shipped calibrated intervals (Case 8) |
+| Swing-level + random effect | Same 286 + 103 untouched hitters | Swing AUC 0.780 → 0.868 yet what-if whiff **−0.14 \[−0.24, −0.04\]**; ensemble unconfirmed on 103 | Dropped, kept F (Case 9) |
+
+All failed validation scripts (`validate_release.py`, `backtest.py`, `build_swing_hier.py`) remain in the repository for full transparency.
+
+## Tech Stack, Limitations, and Next Steps
+
+**Tech Stack**
+
+- **Data**: MLB Statcast 2024–2025 (`pybaseball`), ~1.4M pitches including bat-tracking kinematics.
+- **Modeling**: LightGBM (matchup, swing, batted ball), logistic/ridge parametric style equations, PyTorch multi-task neural network with player embeddings (exported to NumPy), Hierarchical Bayes (Laplace approximation + EM + Paule-Mandel residual calibration).
+- **Statistics**: Fixed effects, player-clustered bootstrap, empirical-Bayes shrinkage, seasonal natural experiments, measurement-noise ceilings.
+- **Game Theory**: Mixed-strategy equilibrium (indifference principle) and inverse estimation of anticipation parameter β.
+- **AI Analyst & App**: Claude API tool use (11 grounded tools, zero fabricated numbers), Streamlit + Plotly, automated UI checks via `AppTest`.
+
+**Limitations**
+
+- **Observational data only**: Pitch-mix optimization and anticipation effects on run value are not causally identified without randomized experiments.
+- **No motion-capture kinematics**: Development recommendations end at ball-flight and bat-tracking targets; mechanical cueing belongs to coaches and biomechanics labs.
+- **Individual prediction noise**: Year-over-year correlations (~0.3–0.5) are useful in expectation but noisy for individual players, motivating explicit uncertainty intervals.
+- **Park & tracking drift**: Partially mitigated via park/season adjustments, not eliminated.
+- **Pitcher–batter focus**: Baserunning and fielder range are excluded.
+
+**Next Steps**
+
+1. **Catcher target coordinates**: Re-run Case 7 command modeling once club-internal catcher framing/target tracking data is available.
+2. **KBO / TrackMan transfer**: Port the pipeline to KBO TrackMan data, where smaller league samples make Hierarchical Bayes (Case 8) even more impactful.
+3. ~~90% interval calibration~~ → **Done.** Fixed pitch-level Bernoulli simulation and added 2024 H1→H2 Paule-Mandel residual variance (`δ²`), lifting 2025 holdout coverage from 84% → **89%** (returning batters **90%**, swing 78% → **89%**) (Case 8).
+4. ~~NN + LightGBM ensemble in recommendations~~ → **Done.** Adopted for swing/whiff probabilities; held back from run-value ranking (Case 5).
+5. ~~Automated series scouting reports~~ → **Done** (Case 6, sample: [sample_scouting_PIT_vs_NYY.pdf](sample_scouting_PIT_vs_NYY.pdf)).
+6. ~~Pitcher-specific command error~~ → **Done.** Validated and displayed as pitcher context; excluded from optimizer (Case 7).
+7. ~~Hierarchical Bayes model~~ → **Done.** Best single-model whiff AUC (0.7928), calibrated 90% coverage 89% (returning 90%), displayed on batter views and reports (Case 8).

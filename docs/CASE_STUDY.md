@@ -1,3 +1,5 @@
+**Language:** **한국어** | [English](CASE_STUDY_EN.md)
+
 # 야구 AI 프로젝트 — 문제 해결 사례집
 
 [← README](../README.md)
