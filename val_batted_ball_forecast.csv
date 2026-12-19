@@ -1,0 +1,7 @@
+﻿predictor,col,r,r_lo,r_hi,rmse_pts
+24~25 실제 wOBAcon,wobacon_tr,0.593,0.496,0.675,44.3
+24~25 공식 xwOBAcon,off_xw_tr,0.596,0.512,0.674,45.5
+24~25 EV+LA 기준선,evla_xw_tr,0.589,0.501,0.669,45.6
+24~25 air_sxwOBAcon (뜬공 스프레이),air_sxw_tr,0.575,0.483,0.66,44.8
+24~25 sxwOBAcon (전 타구 스프레이),sxw_tr,0.585,0.496,0.667,44.1
+24~25 pxwOBAcon (전 타구+구장),pxw_tr,0.592,0.502,0.673,43.8

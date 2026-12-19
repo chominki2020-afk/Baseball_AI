@@ -474,6 +474,16 @@ def load_tunneling():
     with open(p, encoding="utf-8") as f:
         return json.load(f)
 
+
+@st.cache_data
+def load_batted_ball():
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "batted_ball_spray.json")
+    if not os.path.exists(p):
+        return None
+    import json
+    with open(p, encoding="utf-8") as f:
+        return json.load(f)
+
 def pitcher_tab(pid, pname):
     a = ars_all[ars_all["pitcher"] == pid].sort_values("usage", ascending=False)
     st.subheader(f"{pname}의 구종 (2024)")
@@ -2245,15 +2255,189 @@ def tunneling_page():
         )
 
 
+# ---------------------------------------------------------------- 📊 타구 스프레이 · 내야 수비 포지셔닝 (사례 14)
+BBFM = "📊 타구 · 수비"
+
+
+def batted_ball_page():
+    import plotly.express as px
+    import plotly.graph_objects as go
+
+    B = load_batted_ball()
+    if B is None:
+        st.error("data/batted_ball_spray.json 이 필요해요. `python build_batted_ball.py`를 먼저 실행하세요.")
+        st.stop()
+
+    cnt = B["counts"]
+    eval_df = pd.DataFrame(B["bip_eval_2026"])
+    fe_df = pd.DataFrame(B["infield_positioning_fe"])
+    fe26_net = fe_df[(fe_df["period"] == "2026 블라인드") & (fe_df["direction"] == "전체 땅볼 (순효과)")].iloc[0]
+    res_rep = B["residual_repeatability"]
+
+    st.markdown(
+        '<div class="matchup-banner">'
+        '<div>'
+        f'<div class="matchup-banner-kicker">CASE 14 · 2024~2026 인플레이 타구 {cnt["train_bip"] + cnt["test_bip_2026"]:,}개 · 스프레이 보정 sxwOBA &amp; 내야 수비 배치</div>'
+        '<div class="matchup-banner-title">📊 타구 품질 · 스프레이 보정(sxwOBA) &amp; 시프트 금지 이후 내야 수비</div>'
+        '<div class="matchup-banner-sub">'
+        'MLB 공식 xwOBA가 무시하는 타구 방향(스프레이 각도)의 기술적 가치와 한계를 블라인드 검증하고, '
+        '타자 내 고정효과로 Infield shade의 당겨치기 억제 이득 vs 밀어치기 대가를 정량화했습니다.'
+        '</div></div></div>',
+        unsafe_allow_html=True,
+    )
+
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("2026 타구 단위 R² (sxwOBA)", "0.5857", "공식 xwOBA(0.4345) 대비 +0.1512↑")
+    k2.metric("당겨친 뜬공% 재현성 (24~25→26)", f"r = {res_rep['pull_air_pct']['r']:+.3f}", f"스프레이 보너스 r = {res_rep['spray_bonus']['r']:+.3f}")
+    k3.metric("2026 타자 예측 RMSE (pxwOBA)", "43.8 pts", "공식 45.5pts 개선 · 단 상관 r은 동등(0.59)")
+    k4.metric("2026 내야 셰이드 순효과 (FE)", f"{fe26_net['shade_babip_pts']:+.1f} pts", f"당겨치기 −14.2 · 중앙 −43.6 vs 밀어치기 +37.9")
+
+    t1, t2, t3 = st.tabs([
+        "🛡️ 시프트 금지 이후 내야 수비 배치",
+        "🎯 2026 스프레이 보너스 타자 리더보드",
+        "🔬 공식 xwOBA vs sxwOBA 블라인드 검증",
+    ])
+
+    def _style_fig(fig, height=390):
+        fig.update_layout(
+            height=height,
+            paper_bgcolor="#FFFFFF",
+            plot_bgcolor="#FFFFFF",
+            font=dict(family="Pretendard, Noto Sans KR, sans-serif", color="#0F172A", size=12),
+            margin=dict(l=14, r=22, t=42, b=34),
+        )
+        fig.update_xaxes(gridcolor="#F1F5F9", zerolinecolor="#CBD5E1")
+        fig.update_yaxes(gridcolor="#F1F5F9", zerolinecolor="#CBD5E1")
+        return fig
+
+    with t1:
+        st.info(
+            "**핵심 검증 결과 (타자 내 고정효과 + 타구속도·발사각·방향 통제)**: "
+            "2023년 극단적 시프트 금지 이후에도 **`Infield shade`(내야 셰이드)**는 같은 타자의 당겨친 땅볼(`−11.5 / −14.2 pts`)과 "
+            "중앙 땅볼(`−31.6 / −43.6 pts`)을 강하게 틀어막고, 밀어친 땅볼(`+44.1 / +37.9 pts`)의 대가를 치른 뒤에도 "
+            "2024~25(`−5.3 pts`)·2026(`−11.2 pts`) 모두 **순수비 이득**을 냈습니다. "
+            "반면 **`Strategic`**은 주자 3루 전진 수비·번트 대비가 섞여 있어 땅볼 타율이 `+17.7 / +25.0 pts` 높게 나타납니다(실점 방지 목적의 의도적 트레이드오프)."
+        )
+        fig_fe = go.Figure()
+        for per, col_c in [("2024+2025", "#3B82F6"), ("2026 블라인드", "#0F172A")]:
+            sub_fe = fe_df[fe_df["period"] == per]
+            fig_fe.add_trace(go.Bar(
+                name=f"{per} (Infield shade)",
+                x=sub_fe["direction"], y=sub_fe["shade_babip_pts"],
+                error_y=dict(
+                    type="data", symmetric=False,
+                    array=sub_fe["shade_babip_hi"] - sub_fe["shade_babip_pts"],
+                    arrayminus=sub_fe["shade_babip_pts"] - sub_fe["shade_babip_lo"],
+                ),
+                marker_color=col_c,
+                text=[f"{v:+.1f}" for v in sub_fe["shade_babip_pts"]],
+                textposition="outside",
+            ))
+        fig_fe.add_hline(y=0, line_color="#64748B")
+        fig_fe.update_layout(
+            barmode="group",
+            title="Infield shade vs Standard 타자 내 고정효과 땅볼 BABIP 변화 (pts · 음수 = 수비 이득)",
+            yaxis_title="BABIP 변화 (pts, 95% 타자 클러스터 CI)",
+        )
+        st.plotly_chart(_style_fig(fig_fe, height=400), width="stretch")
+
+        st.dataframe(
+            fe_df[[
+                "period", "direction", "n_gb", "shade_babip_pts", "shade_woba_pts",
+                "strat_babip_pts", "strat_woba_pts",
+            ]].rename(columns={
+                "period": "기간", "direction": "땅볼 방향", "n_gb": "땅볼 수",
+                "shade_babip_pts": "Shade BABIP(pts)", "shade_woba_pts": "Shade wOBA(pts)",
+                "strat_babip_pts": "Strategic BABIP(pts)", "strat_woba_pts": "Strategic wOBA(pts)",
+            }),
+            hide_index=True, width="stretch",
+        )
+
+    with t2:
+        dfb = pd.DataFrame(B["batters_2026"])
+        c1, c2 = st.columns([1.4, 1.6])
+        sort_c = c1.selectbox("정렬 기준", ["spray_bonus_pts", "sxw_2026", "pull_air_pct", "luck_sxw_pts"],
+                              format_func=lambda k: {
+                                  "spray_bonus_pts": "스프레이 보너스 (sxwOBA − 공식xwOBA)",
+                                  "sxw_2026": "2026 sxwOBA",
+                                  "pull_air_pct": "당겨친 뜬공/LD 비율 (Pull-Air%)",
+                                  "luck_sxw_pts": "sxwOBA 대비 실제 초과 (주력·운)",
+                              }[k], key="bb_sort")
+        q_b = c2.text_input("타자 이름 검색", "", key="bb_q", placeholder="예: Paredes, Arenado, Ohtani, Judge")
+        sub_b = dfb.copy()
+        if q_b.strip():
+            sub_b = sub_b[sub_b["name"].str.contains(q_b.strip(), case=False, na=False)]
+        sub_b = sub_b.sort_values(sort_c, ascending=False).reset_index(drop=True)
+        sub_b.insert(0, "순위", np.arange(1, len(sub_b) + 1))
+
+        if len(sub_b) > 0:
+            fig_sb = px.scatter(
+                sub_b.head(150), x="off_xw_2026", y="sxw_2026",
+                color="pull_air_pct", color_continuous_scale="RdYlBu_r",
+                hover_name="name",
+                hover_data=["n_bip", "wobacon_2026", "spray_bonus_pts", "pull_pct", "avg_ev_mph"],
+                labels={"off_xw_2026": "2026 공식 xwOBAcon (EV+LA)", "sxw_2026": "2026 sxwOBAcon (EV+LA+스프레이)", "pull_air_pct": "Pull-Air%"},
+                title="2026 규정 타자(≥200타구) 공식 xwOBA vs 스프레이 보정 sxwOBA (대각선 위 = 당겨친 뜬공 수혜)",
+            )
+            lo_v = min(float(sub_b["off_xw_2026"].min()), float(sub_b["sxw_2026"].min()))
+            hi_v = max(float(sub_b["off_xw_2026"].max()), float(sub_b["sxw_2026"].max()))
+            fig_sb.add_trace(go.Scatter(x=[lo_v, hi_v], y=[lo_v, hi_v], mode="lines",
+                                        line=dict(dash="dash", color="#64748B"), showlegend=False))
+            st.plotly_chart(_style_fig(fig_sb, height=410), width="stretch")
+
+            st.dataframe(
+                sub_b[[
+                    "순위", "name", "n_bip", "off_xw_2026", "sxw_2026", "spray_bonus_pts",
+                    "wobacon_2026", "luck_sxw_pts", "avg_ev_mph", "pull_pct", "pull_air_pct",
+                ]].rename(columns={
+                    "name": "타자", "n_bip": "타구수", "off_xw_2026": "공식 xwOBA",
+                    "sxw_2026": "sxwOBA", "spray_bonus_pts": "스프레이보너스(pts)",
+                    "wobacon_2026": "실제 wOBAcon", "luck_sxw_pts": "잔차(주력·운)",
+                    "avg_ev_mph": "평균EV(mph)", "pull_pct": "Pull%", "pull_air_pct": "Pull-Air%",
+                }),
+                hide_index=True, width="stretch",
+            )
+        else:
+            st.info("조건을 만족하는 타자가 없습니다.")
+
+    with t3:
+        st.warning(
+            "**기술(Descriptive) vs 예측(Predictive)의 정직한 구분**: "
+            "스프레이 각도를 넣은 `sxwOBA`는 2026 타구 단위 `R²`를 **`0.4345 → 0.5857`**(+15.1%p)로 크게 끌어올리고 "
+            "당겨친 뜬공 강자(`Arenado`·`Paredes`·`Torkelson`)의 과소평가를 바로잡았습니다. "
+            "반면 **다음 시즌 타자 `wOBAcon` 순위 상관(`r`)**에서는 공식 `xwOBA`(`0.596`)를 넘지 못했고(`0.585`, RMSE만 `45.5 → 43.8 pts` 개선), "
+            "주력(`Oneil Cruz`·`Chourio` 등)이 스프레이·구장 보정 이후에도 남는 잔차 재현성(`r = +0.284`)의 주요 원인으로 확인됐습니다."
+        )
+        c_l, c_r = st.columns(2)
+        with c_l:
+            st.markdown("#### 타구 유형별 2026 블라인드 R²")
+            bt_df = pd.DataFrame(B["by_bb_type_2026"])
+            fig_bt = go.Figure()
+            fig_bt.add_trace(go.Bar(name="공식 xwOBA", x=bt_df["bb_ko"], y=bt_df["r2_official"], marker_color="#94A3B8"))
+            fig_bt.add_trace(go.Bar(name="sxwOBA (스프레이)", x=bt_df["bb_ko"], y=bt_df["r2_sxwoba"], marker_color="#2563EB"))
+            fig_bt.add_trace(go.Bar(name="pxwOBA (+구장)", x=bt_df["bb_ko"], y=bt_df["r2_pxwoba"], marker_color="#0F172A"))
+            fig_bt.update_layout(barmode="group", title="타구 유형별 2026 R² 상승폭", yaxis_title="R²")
+            st.plotly_chart(_style_fig(fig_bt, height=340), width="stretch")
+        with c_r:
+            st.markdown("#### 2024~25 → 2026 타자 wOBAcon 예측 비교 (n=217)")
+            fc_df = pd.DataFrame(B["forecast_2026"])
+            st.dataframe(
+                fc_df[["predictor", "r", "r_lo", "r_hi", "rmse_pts"]].rename(columns={
+                    "predictor": "24~25 지표", "r": "26 상관 r", "r_lo": "하한95", "r_hi": "상한95", "rmse_pts": "RMSE(pts)",
+                }),
+                hide_index=True, width="stretch",
+            )
+
+
 # ---------------------------------------------------------------- 사이드바: 메뉴 4개 → 화면 안에서 세부 화면 고르기
 MATCH, DEV = "⚾ 매치업 분석", "🛠️ 선수 개선"
 TOP_HELP = {MATCH: "투수 vs 타자 한 타석: 볼배합 · 노림수 · 게임이론 · 3D 투구 궤적",
-            DEV: "선수 한 명을 더 좋게: 투수 공 모양 · 타자 스윙 목표 · 포수 프레이밍·ABS · 구위·터널링 · 비슷한 선수",
+            DEV: "선수 한 명을 더 좋게: 투수 공 모양 · 타자 스윙 목표 · 포수 프레이밍·ABS · 구위·터널링 · 타구·수비 · 비슷한 선수",
             REPM: "상대 팀과의 시리즈 대비 리포트 (PDF로 저장)",
             AIM: "궁금한 걸 물으면 위 모델들을 써서 답해 줘요 (API 키 필요)"}
 MATCH_SUB = {"🛡️ 수비 · 볼배합": "🛡️ 수비팀", "⚔️ 공격 · 노림수": "⚔️ 공격팀", "♟️ 게임이론": GAMEM,
              "🎯 투구 궤적": "🎯 투구 궤적"}
-DEV_SUB = {"🛠️ 투수": MECH, "🏏 타자": BAT, "🧤 포수 · ABS": FRAMEM, "🔥 구위 · 터널링": TUNM, "🧬 비슷한 선수 찾기": EMBM}
+DEV_SUB = {"🛠️ 투수": MECH, "🏏 타자": BAT, "🧤 포수 · ABS": FRAMEM, "🔥 구위 · 터널링": TUNM, "📊 타구 · 수비": BBFM, "🧬 비슷한 선수 찾기": EMBM}
 
 with st.sidebar:
     top = st.radio("메뉴", [MATCH, DEV, REPM, AIM], index=0, key="top_mode", label_visibility="collapsed")
@@ -2285,6 +2469,9 @@ if mode == FRAMEM:
     st.stop()
 if mode == TUNM:
     tunneling_page()
+    st.stop()
+if mode == BBFM:
+    batted_ball_page()
     st.stop()
 if mode == GAMEM:
     game_page()

@@ -424,6 +424,34 @@ Without seeing a single historical hit, walk, or run, **`Stuff+`** (`r = +0.860`
 - **Season-level forecasting (rejected)**: Despite strong repeatability (`r = +0.692`), pitcher-average `tunnel_dist_in` had **zero** partial correlation with 2026 `K-BB%` (`r = −0.004 [−0.143, +0.135]`) or `FIP` (`+0.036`) given `Stuff+` and `Location+`. Only post-tunnel separation (`post_break_in`, `r = +0.760` stability) showed modest secondary signal (`K-BB% r = +0.199`, partial `+0.153`).
 
 **Takeaway.** Combining prior `FIP` with `Stuff+` achieved the strongest 2026 blind forecast (`FIP r = +0.542`, `K-BB% +0.588`), while `Location+` must always be read conditional on `Stuff+` due to MLB roster selection bias. Shipped in the app under **Player Development → 🔥 Stuff & Tunneling**; full log in `results/tunneling_2026.txt`.
+
+---
+
+## Case 14. Batted-Ball Quality, Spray-Adjusted `sxwOBA`, and Post-Shift-Ban Infield Positioning (2024–2025 → 2026)
+
+**Question.** Official Statcast `xwOBA` uses only exit velocity (`EV`) and launch angle (`LA`), ignoring spray direction. Does spray-adjusted `sxwOBA` actually improve next-season batter forecasting? And after MLB's 2023 shift ban, how much does `Infield shade` actually save on pulled/middle grounders vs. cost on opposite-field grounders? Trained on 2024–2025 (`244,273` BIP) and evaluated blindly on 2026 (`123,321` BIP, `217` qualified batters) via `build_batted_ball.py`.
+
+**Finding 1 — Huge descriptive leap vs. honest predictive limit.**
+- **2026 blind single-batted-ball accuracy (`n = 123,321`)**:
+  - Official `xwOBA` (`EV+LA`): `RMSE 0.4306` · `R² 0.4345`
+  - **`sxwOBA` (`EV+LA+Spray`)**: **`RMSE 0.3686`** (`−0.0620 [−0.0637, −0.0603]`) · **`R² 0.5857` (+0.1512)** — lifting grounders `0.141 → 0.275`, line drives `0.248 → 0.466`, and fly balls `0.539 → 0.701` (`0.715` with park `pxwOBA`).
+  - Fixes systematic undervaluation of repeatable pulled-air hitters (`Pull-Air%` stability `r = +0.762`, spray bonus `r = +0.517`): e.g. 2026 **Nolan Arenado** official `0.328` → `sxwOBA 0.403` (actual `0.406`), **Isaac Paredes** `0.311` → `0.373` (actual `0.365`), **Spencer Torkelson** `0.402` → `0.445` (actual `0.442`).
+- **Next-season `wOBAcon` forecasting (`2024–25 → 2026`, `n = 217`)**:
+  - Calibration RMSE improved from official `45.5 pts` → `sxwOBA 44.1 pts` → **`pxwOBA 43.8 pts`**, yet rank correlation `r` did **not** beat official `xwOBA` (`+0.596` vs. `sxwOBA +0.585`, `Δr = −0.012 [−0.044, +0.018]`; fly-ball-only `air_sxwOBA +0.575`; `pxwOBA +0.592`).
+  - Even after removing spray and park, `wOBA − pxwOBA` still repeated at `r = +0.284 [+0.141, +0.414]`, led by elite speedsters (**Oneil Cruz** `0.464` vs. actual `0.547`; **Jackson Chourio** `0.385` vs. `0.450`), pointing to sprint speed as the remaining unmodeled driver.
+
+**Finding 2 — Post-shift-ban `Infield shade` tradeoff replicates across 2024–2025 and 2026 (within-batter FE + `EV·LA·Spray` controlled).**
+
+| Ground-Ball Direction (`Infield shade` vs. `Standard`) | 2024–2025 BABIP Δ [95% CI] | 2026 Blind BABIP Δ [95% CI] | 2026 `wOBA` Δ |
+| --- | --- | --- | --- |
+| **Pulled GB (`Pull > 12°`)** | **`−11.5`** [−18.8, −5.0] pts | **`−14.2`** [−24.3, −4.4] pts | −16.9 pts |
+| **Up-the-Middle GB (`−12° to +12°`)** | **`−31.6`** [−48.3, −17.6] pts | **`−43.6`** [−73.4, −19.4] pts | −40.7 pts |
+| **Opposite-Field GB (`Oppo < −12°`)** | **`+44.1`** [+23.5, +65.3] pts | **`+37.9`** [+5.2, +68.1] pts | +28.5 pts |
+| **All Ground Balls (NET)** | `−5.3` [−11.0, +0.9] pts | **`−11.2`** [−19.9, −2.2] pts | **−13.4 pts** |
+
+Because shaded pull hitters send ~63% of grounders to the pull side vs. ~11% opposite-field, `Infield shade` delivers a clean net defensive gain (`−11.2 pts` BABIP / `−13.4 pts` wOBA in 2026) even under the shift ban. By contrast, `Strategic` alignments (`+17.7 / +25.0 pts` BABIP) mix infield-in and bunt-defense states where infielders intentionally trade ground-ball range to prevent runs at home.
+
+**Takeaway.** Massive in-sample/batted-ball `R²` gains (`+0.151`) do not automatically translate into higher year-over-year forecast correlation `r`. `sxwOBA` is deployed for in-season batted-ball diagnosis and pull-air evaluation alongside replicated infield-positioning tradeoffs under **Player Development → 📊 Batted Ball & Defense**; full log in `results/batted_ball_2026.txt`.
 ## Validation Summary
 
 Cases 1–9 were trained on 2024 and evaluated on 2025; Case 10 blindly tested the untouched models again on the 2026 regular season. Brackets denote 95% confidence intervals. Run values are expected opposing runs per 100 pitches (negative = pitcher-favorable).
@@ -450,6 +478,7 @@ Cases 1–9 were trained on 2024 and evaluated on 2025; Case 10 blindly tested t
 | **Starter Fatigue & TTO Pull Timing** | 2024–2025 within-start FE → 2026 blind (`103,368` PAs · 152 starters) | 2026 FE TTO 3 **+30.1 pts**; velo/arm-drop repeatability **`r = 0.66 / 0.64`** vs. individual TTO xwOBA **`r = 0.056`** (dropped); FE-anchored backtest **0.274 → 0.347** (+73 pts) | Shipped physical fade + FE pull table; dropped individual TTO & pooled pitch count (Case 11) |
 | **Catcher Framing & 2026 ABS Shift** | 1.05M taken pitches (2024–2026) HB + `3-2` uncensored challenges (`n = 989`) | Qualified Runs SD **−41.7%** (`5.42/4.19→2.80`), `τ_game` **−14.7%**, vertical `τ` **−24–26%** vs. horizontal intact, `24–25→26` **`r = 0.46`** (slope 0.56); `3-2` Def 43.9% vs. Off 38.4% | Shipped Catcher·ABS view; held back individual challenge-targeting claim (`r=0.12`, CI spans 0) (Case 12) |
 | **3D Tunneling, `arm_angle`, Stuff+/Location+** | 2024–25 1.39M pitches → 2026 blind 711k pitches · 235 pitchers (`y=23.8ft` physics err `0.05in`) | **`Stuff+` 26 xwOBA `r=+0.561`** (beats prior FIP `+0.451`), **`FIP+Stuff+` `r=+0.542`/`+0.588`**; Berkson's Paradox (`corr −0.173`, `Loc+`→`BB% −0.657`, partial `K-BB% +0.302`); tight vs. wide tunnel **−0.43 RV/100** (null pitcher forecast) | Shipped Stuff+/Loc+/Tunneling view; dropped avg tunnel dist from pitcher forecasting (Case 13) |
+| **Spray `sxwOBA` & Infield Positioning** | 2024–25 244k BIP → 2026 blind 123k BIP · 217 batters + within-batter FE | BIP `R²` **0.435 → 0.586** (RMSE `−0.062`), next-yr RMSE `45.5→43.8` (`r` tied `0.59`); Infield shade **−14.2 Pull / −43.6 Middle vs. +37.9 Oppo → −11.2 net** | Shipped `sxwOBA` diagnosis & defense tradeoff; avoided overclaiming forecast `r` (Case 14) |
 
 All failed validation scripts (`validate_release.py`, `backtest.py`, `build_swing_hier.py`) remain in the repository for full transparency.
 
